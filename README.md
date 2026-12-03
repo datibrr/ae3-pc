@@ -1,99 +1,46 @@
 # Ape Escape 3 PC
 
-**An unofficial reverse-engineering project for a native PC version of Ape Escape 3 (PlayStation 2) with Multiplayer Support.**
+An unofficial native Windows port of *Ape Escape 3*. The original single-player campaign is the starting point. The long-term goal is to make it just as natural to revisit the game in your own language, play a randomized campaign, or catch monkeys with a friend.
 
-> **Project status: Early development - no public playable release.**
->
-> This repository is an **information-only project page**. It currently contains no playable PC port, download, installer, source release, or setup instructions. This README explains the project's goals, internal development progress, and possible future features.
+**In development · December 3, 2026**  
+The Windows build is playable internally. This repository is the public project page and will become the open-source home of the port. The first public source release is planned for when the single-player build is stable enough for others to test and build on. Original game assets will continue to come from each player’s own disc.
 
-<img width="1920" height="1004" alt="ae3-pc" src="https://github.com/user-attachments/assets/e8af8519-802b-40bc-b944-4a60b74c848e" />
+## Planned PC features
 
-## About the Project
+- **Quality of life.** Remappable controls, in-game settings, and a save editor.
+- **Multiple languages.** Support for the European disc’s British English, French, German, Italian, and Spanish. Optional US English and Japanese voices and text are also under consideration for players who own the corresponding discs.
+- **Widescreen and higher frame rates.** Smoother camera and character movement while preserving the original timing of jumps, gadget swings, and enemy attacks.
+- **Randomizer and modding.** New ways to replay the campaign, change its rules, and build on the native port.
+- **Multiplayer.** Local split-screen and, eventually, online co-op are long-term goals. Faithful single-player gameplay comes first.
 
-Ape Escape 3 PC is an experimental effort to reconstruct the original game's systems and run them natively on PC. The goal is a faithful single-player experience with keyboard and controller support, rather than running the PS2 game through an emulator.
+<img width="1920" height="1004" alt="Ape Escape 3 PC" src="https://github.com/user-attachments/assets/e8af8519-802b-40bc-b944-4a60b74c848e" />
 
-The work is still at an early stage. Some parts of the game have been reconstructed or demonstrated in internal prototypes, but many systems are incomplete, use temporary approximations, or have not been fully integrated. **There is currently no complete or reliably playable PC version available to the public.**
+## Development progress
 
-The initial target platform is **Windows**. Additional PC features and multiplayer are longer-term possibilities; finishing the original single-player experience comes first.
+| Milestone | Current result |
+| --- | --- |
+| **100% of the initial function map translated** | All **21,147 functions** identified in the first analysis of the European executable were translated into C++. The current Windows build compiles **more than 25,000 original game functions**. |
+| **~99.8% of original PAL speed** | A continuous run from startup into the forest, with audio enabled, averaged **49.9 of 50 PAL fields per second** over nearly seven minutes. |
+| **Full PAL speed on measured gameplay routes** | The hub and forest averaged **19.26 ms per field**, and the castle gate averaged **18.04 ms**. All three met the original 20 ms target on average, with occasional slower frames. |
 
-## Development Progress
+Internal playtests cover monkey captures, gadget training, transformations, boss combat, and progress that carries across sessions. A run that began with a blank memory card cleared the forest, saved through the in-game menu, and loaded that progress after a full restart. In a separate Free Play test, the Knight transformation defeated the first boss and caught White.
 
-**Last updated:** October 15, 2026  
-**Estimated overall progress:** ~40% toward a complete, faithful single-player port  
+Current development is focused on verifying a full campaign playthrough, smoothing out the remaining frame-time spikes, and checking that saves, audio, and controls behave consistently throughout the game.
 
-These percentages are rough development estimates, **not measured source-code coverage**. They represent how close each area is to a complete, integrated, and verified implementation. The overall figure is not an average of the individual categories: missing gameplay systems weigh more heavily than completed research or asset-import work.
+## How the native port works
 
-### What Has Been Explored Internally
+Early prototypes recreated individual systems by hand. The current port uses **static recompilation**. The original PS2 executable is translated from MIPS machine code into C++ and compiled for Windows. The game’s own routines drive the player, gadgets, enemies, and scripts. A PC runtime supplies the graphics, audio, input, and memory-card services those routines expect.
 
-Internal development and testing have reached several milestones:
+Recorded inputs let the same sequence run across different builds. Game state and images can then be compared at the same moment, down to where a character resurfaces after swimming or which catches survive a checkpoint restart.
 
-- A native Windows application using **C++** and a **Direct3D 11** renderer.
-- Reading original disc archives and displaying most of the game's models, textures, and other assets.
-- Early versions of the title screen, character selection, hub, and multiple game areas.
-- Basic character movement, jumping, gadget interactions, and monkey-catching mechanics.
-- Several camera behaviors, HUD elements, world selection, shop screens, and results screens.
-- Initial work on progression, saving, music, sound, and video playback.
-- Keyboard and XInput controller input with configurable bindings.
-- Experimental split-screen and network prototypes.
+## Original game data
 
-### Detailed Progress Estimates
+Development targets the **European PlayStation 2 release (SCES-53642)**. The port reads models, textures, animation, music, and scripts from the player’s own disc image. Original assets and generated game code stay local.
 
-| Area | Estimated progress | Current state / remaining work |
-| --- | --- | --- |
-| Disc data and resource formats | 90% | Many formats have been decoded and checked; edge cases and full integration remain. |
-| Native runtime and architecture | 70% | An internal Windows runtime exists; resource management and original systems still need work. |
-| Graphics, models, and textures | 65% | Many scenes render; materials, lighting, water, transparency, and visibility need refinement. |
-| Keyboard and controller input | 80% | Basic input and remapping exist; complete gameplay verification and edge cases remain. |
-| Player movement and physics | 60% | Core movement and some reconstructed routines exist; collisions and state transitions need work. |
-| Animation and gadget attachment | 50% | Original animation data is being used; transitions, character details, and special states remain incomplete. |
-| Cameras | 65% | Several original camera behaviors have been reconstructed; scripted and special-case cameras remain. |
-| HUD, menus, and screens | 75% | Many interfaces are present internally; animations, effects, and complete interactions need refinement. |
-| Music, sound, and voices | 60% | Native playback is partially implemented; event timing and voice assignments need verification. |
-| Gadgets and transformations | 40% | Some basic behavior exists; full mechanics, animation, and state handling remain unfinished. |
-| Monkey AI | 30% | Some original data and reaction routines have been reconstructed; complete AI integration is still missing. |
-| Enemies and bosses | 25% | Early placeholder behavior exists; original attacks, state machines, and fight phases remain incomplete. |
-| Collisions, doors, switches, and moving objects | 55% | Foundational systems exist; behavior must be checked and completed across individual areas. |
-| Progression, world selection, and saving | 65% | Early save and progression systems exist; complete story progression and edge cases remain. |
-| Particles and special effects | 55% | Some effect data and rendering paths have been explored; triggering and timing are incomplete. |
-| Full playthrough, testing, and performance | 25% | Individual tests exist, but complete playthrough validation and performance work remain. |
-| Optional multiplayer | 25% | Split-screen and networking experiments exist; functional co-op and real-world networking are not complete. |
+## Credits
 
-These estimates describe **development maturity, not public availability**. Reconstructed code that has not been integrated into gameplay is not counted as a finished gameplay feature, and none of these figures should be used to predict a release date.
+The port builds on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and contributors. It also uses graphics components from [PCSX2](https://pcsx2.net/), which serves as a reference for checking the European game’s original behavior.
 
-## Priorities and Future Plans
+<sub>AI coding assistants have contributed substantially to the reverse engineering, implementation, and testing. A project of this scale would have been out of reach without their help.</sub>
 
-### Faithful Single-Player Experience
-
-The main priority is to recreate the original Ape Escape 3 single-player experience as accurately as possible. This includes movement, gadgets, monkey behavior, enemies, bosses, world progression, presentation, and the overall flow of the game.
-
-The project also aims to support native PC resolutions, adjustable display settings, and customizable keyboard/controller controls. Some of these ideas already exist in experimental form, but they are **not finished public features**.
-
-### Optional Local Co-op and Online Multiplayer
-
-The Multiplayer co-op implementation allows players to explore the same area together, with separate cameras, HUD elements, health, energy, and gadget selections. The intention is to support local play on one PC and, eventually, play across multiple computers while keeping the original single-player mode intact.
-
-Player synchronization, shared progression, saving, interactions, and full-game compatibility would all need substantial additional work.
-
-### Other PC Enhancements
-
-Because the intended result is a native PC application, further enhancements could eventually include quality-of-life options, alternative controls, custom game rules, additional gadgets, custom levels, or modding support.
-
-## Original Game Data
-
-The project does **not** distribute the original game or its copyrighted assets. Any future usable version is intended to rely on game data supplied by the user from their own copy of Ape Escape 3.
-
-Current research is based on the **European PlayStation 2 release (SCES-53642)**. Support for other regions or disc revisions has not been confirmed.
-
-Original models, textures, animations, music, scripts, and other game content are not provided here. No ISO, PS2 BIOS, or original game files are available through this repository.
-
-**There is no public build or disc-import process to use at this time.** This section explains the project's intended approach, not installation steps.
-
-## About This Repository
-
-This GitHub repository is currently intended **only to share information about the project and its development progress**. This README is the complete public project overview here; there are no additional documentation pages, downloads, or build instructions to follow.
-
-Progress information may be updated as development continues.
-
-## Disclaimer
-
-This is an unofficial fan project and is not affiliated with, sponsored by, or endorsed by Sony Interactive Entertainment. **Ape Escape** and all original game content belong to their respective rights holders.
+*Ape Escape 3 PC is an independent fan project unaffiliated with Sony Interactive Entertainment. Ape Escape and its original content belong to their respective rights holders.*

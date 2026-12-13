@@ -76,13 +76,14 @@ Git applies source patches during setup. You don’t need a GitHub account.
 
 ## Known issues
 
+**Performance depends on your hardware.** The game may stutter or run below full PAL speed (50 Hz) in menus and during gameplay, even at **1× internal resolution**. Press **F10** to check game speed. We’re working to improve performance on lower-end hardware and make higher resolutions run more smoothly.
+
 **Save and exit normally before trying optional modes.** A crash can discard progress from the current session, even after an in-game save.
 
 | Where | What to expect |
 | --- | --- |
 | **Simian Cinema** | You can watch recorded movies. Opening **Monkey Movie Studio** can crash the game immediately. |
 | **Monkey See, Monkey Throw** and **Mesal Gear Solid** | The game can stop when entering either minigame. |
-| **Stages and menus** | Some areas stutter or slow down. If game speed drops, try a lower internal resolution. |
 | **Saving** | Audio may briefly crackle. |
 | **Frame generation** | Generated frames can introduce visual artifacts and input delay. |
 

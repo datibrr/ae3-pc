@@ -1,5 +1,6 @@
 """Verify the build inputs that belong to a packaged Windows preview."""
 
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import PurePosixPath
@@ -9,6 +10,25 @@ import stat
 
 BUILD_INPUTS = "ae3-build-inputs.json"
 BUILD_ID_FIELD = "package_build_id"
+RUNTIME_ID_FIELD = "runtime_build_id"
+# Only presentation, input settings UI, and identity validation live here.
+# All other sealed files are runtime inputs unless explicitly reviewed.
+LAUNCHER_FILES = frozenset({
+    "tools/release/beacon-2-5d.svg", "tools/release/beacon.ico", "tools/release/launcher-links.png",
+    "tools/release/launcher.py", "tools/release/launcher_input.py", "tools/release/launcher_text.py",
+    "tools/release/launcher_updates.py", "tools/release/launcher_windows.py", "tools/release/package_identity.py",
+})
+# The v0.2.1 installer could only stamp its full package ID. Its runtime
+# can cross this one transition, which changes installation metadata only.
+LEGACY_RUNTIME_IDS = {
+    "69b7d811af6b623260d1dea80f084a3325c40199b920d84bf80870546124e714": "1f9fadcc1cfe7c0dc43f40f44a6d420ec6dfd1d9a573ed53cc4504f6ed4b7027",
+}
+
+
+@dataclass(frozen=True)
+class PackageIdentity:
+    build_id: str
+    runtime_id: str
 GROUPED_TEST_MARKER = "AE3-GROUPED-TEST.txt"
 PACKAGE_STARTERS = ("AE3.cmd", "Launch Ape Escape 3 PC.cmd")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -23,7 +43,7 @@ def build_id_from_files(files):
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def read_build_id(root, *, verify_files=False):
+def read_package_identity(root, *, verify_files=False):
     root = root.resolve()
     try:
         manifest = json.loads((root / BUILD_INPUTS).read_bytes())
@@ -55,7 +75,31 @@ def read_build_id(root, *, verify_files=False):
             with path.open("rb") as stream:
                 if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
                     raise ValueError(f"Datei passt nicht zu den Bau-Eingaben des Pakets: {name}")
-    return build_id
+    runtime_files = {name: digest for name, digest in files.items() if name not in LAUNCHER_FILES}
+    return PackageIdentity(build_id, build_id_from_files(runtime_files))
+
+
+def read_build_id(root, *, verify_files=False):
+    identity = read_package_identity(root, verify_files=verify_files)
+    return identity.build_id if identity else None
+
+
+def compatible_installation(manifest, identity):
+    if not isinstance(manifest, dict) or manifest.get("version") != 1 or manifest.get("region") != "SCES-53642":
+        return False
+    previous = manifest.get(BUILD_ID_FIELD)
+    if not valid_sha256(previous):
+        return False
+    if previous == identity.build_id:
+        return True
+    runtime = manifest.get(RUNTIME_ID_FIELD, LEGACY_RUNTIME_IDS.get(previous))
+    return runtime == identity.runtime_id
+
+
+def require_installed_identity(manifest, identity):
+    if not compatible_installation(manifest, identity):
+        require_build_id(manifest, identity.build_id)
+        raise ValueError("Das Spielmanifest passt nicht zur europäischen Installation.")
 
 
 def update_backup(output, expected):

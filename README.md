@@ -8,12 +8,12 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/datibrr/ae3-pc/releases/tag/v0.2.1"><img src="https://img.shields.io/badge/Windows-v0.2.1--beta-0969da" alt="Windows v0.2.1"></a>
+  <a href="https://github.com/datibrr/ae3-pc/releases/tag/v0.2.2-beta.1"><img src="https://img.shields.io/badge/Windows-v0.2.2--beta.1-0969da" alt="Windows v0.2.2-beta.1"></a>
 </p>
 
 An unofficial native Windows port of *Ape Escape 3*. Play the single-player campaign with a keyboard or controller using **your own European PS2 disc image (SCES-53642)**.
 
-**[Download the Windows beta](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.1)** · **[Open in RecompLauncher](https://recomplauncher.com/game/ae3-pc)**
+**[Download the Windows beta](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.2-beta.1)** · **[Open in RecompLauncher](https://recomplauncher.com/game/ae3-pc)**
 
 [Setup](#play-the-windows-beta) · [Saves and updates](#saves-and-updates) · [Known issues](#known-issues) · [Planned features](#planned-features) · [Source code](SOURCE.md)
 
@@ -43,7 +43,7 @@ Testing continues for Time Attack, Survival and the three minigames.
 
 ## Play the Windows beta
 
-1. Download **ApeEscape3PC-v0.2.1-Windows-x64.zip** from the [release assets](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.1). GitHub’s automatic source archives lack the setup tools.
+1. Download **ApeEscape3PC-v0.2.2-beta.1-Windows-x64.zip** from the [release assets](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.2-beta.1). GitHub’s automatic source archives lack the setup tools.
 2. Extract the ZIP to an empty, writable folder such as `C:\Games\AE3`. Keep the full path within 80 Windows path characters. Unicode folder names are supported.
 3. Open **AE3.cmd**, select your PAL ISO and follow the prompts. The first build can take tens of minutes. Use **AE3.cmd** again for future launches.
 4. Open **Display** to choose your target frame rate, then select **Play**.

@@ -6141,7 +6141,10 @@ bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
             diagnostic.loopSp == GPR_U32(ctx, 29))
         {
             const auto state = readAe3PlayerSample(diagnostic.rdram);
-            ae3AchievementFrame(diagnostic.rdram, state[PlayerKnown] != 0);
+            const bool playable = state[PlayerKnown] != 0;
+            // MenuKnown bit 6 requires the PAL GameTitle load dialog and a valid save owner.
+            const bool loadMenu = !playable && (readAe3MenuSample(diagnostic.rdram)[MenuKnown] & 0x40u);
+            ae3AchievementFrame(diagnostic.rdram, playable, loadMenu);
         }
         if (ae3PlayerTraceEnabled() && diagnostic.boot != 0u &&
             diagnostic.runtime == this && diagnostic.context == ctx &&
@@ -6393,6 +6396,9 @@ void PS2Runtime::run()
     int assignedPadSlot = -1;
     std::string assignedPadGuid;
     std::optional<ae3::host::InputBindings> inputBindings;
+    const char *backgroundOption = std::getenv("PS2X_HOST_BACKGROUND_CONTROLLER");
+    const bool backgroundController = hostSettingsEnabled && launcherUi &&
+                                      backgroundOption && std::strcmp(backgroundOption, "1") == 0;
     const char *liveInputOption = std::getenv("PS2X_HOST_LIVE_INPUT_BINDINGS");
     const bool liveInputBindings = hostSettingsEnabled && launcherUi &&
                                    liveInputOption && std::strcmp(liveInputOption, "1") == 0;
@@ -6454,7 +6460,11 @@ void PS2Runtime::run()
 #if defined(PLATFORM_VITA)
         padHost.publishHostInput();
 #else
-        bool acceptLiveInput = !requireWindowFocus || IsWindowFocused();
+        const bool focused = !requireWindowFocus || IsWindowFocused();
+        bool acceptLiveInput = focused;
+#if defined(_WIN32) && defined(AE3_HOST_GLFW_PAD_PROBE)
+        acceptLiveInput = focused || (backgroundController && padProbe.has_value());
+#endif
 #if defined(_WIN32)
         if (hostSettingsEnabled)
         {
@@ -6512,8 +6522,16 @@ void PS2Runtime::run()
                           << " guid=" << std::quoted(info.guid) << '\n';
             };
             const int selected =
-                padProbe->sample(IsWindowFocused(), readGlfw, isActive, reportFocus, reportPad, reportSelection);
-            const ae3::host::ScopedProbeGamepad choose(selected, inputBindings ? &*inputBindings : nullptr);
+                padProbe->sample(focused, readGlfw, isActive, reportFocus, reportPad, reportSelection);
+            // Never forward keyboard input from another application.
+            std::optional<ae3::host::InputBindings> controllerOnly;
+            if (!focused && acceptLiveInput)
+            {
+                controllerOnly = inputBindings.value_or(ae3::host::InputBindings{});
+                controllerOnly->disableKeyboard();
+            }
+            const auto &activeBindings = controllerOnly ? controllerOnly : inputBindings;
+            const ae3::host::ScopedProbeGamepad choose(selected, activeBindings ? &*activeBindings : nullptr);
             padHost.publishHostInput(acceptLiveInput);
             return;
         }

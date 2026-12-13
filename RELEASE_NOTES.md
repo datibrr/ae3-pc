@@ -1,16 +1,12 @@
-# Ape Escape 3 PC · v0.2.1
+# Ape Escape 3 PC · v0.2.2-beta.1
 
-This Windows beta updates the installer. It retries temporary Windows file
-locks that could interrupt a build, including the vector-code setup step
-during a RecompLauncher update. If setup is still blocked, the launcher
-explains where it stopped and how to continue.
+- Improvements to log scrolling and clearer feedback during the local build.
+- Launcher-only updates can reuse a compatible local game installation. This
+  update changes the game runtime, so it requires a one-time rebuild.
+- Added an opt-in setting for controller input when the game window is out of
+  focus. Keyboard input still requires the game window to have focus.
+- Normal area transitions no longer signal that a save was loaded to the
+  Recomp Achievements SDK. The game signals a load when you use the load menu.
 
-## Updating
-
-Finish saving and close the game before updating. Setup rebuilds the game
-locally from your European PS2 disc image (SCES-53642). For manual ZIP
-updates, use a fresh folder and follow the [save instructions](README.md#saves-and-updates).
-
-Hardware and scene complexity affect performance. The game can still run
-below full PAL speed (50 Hz), even at 1× internal resolution. We are working
-to improve performance across hardware and resolution settings.
+Finish saving and close the game before updating. For manual ZIP updates,
+use a fresh folder and follow the [save instructions](README.md#saves-and-updates).

@@ -12,8 +12,10 @@ from tempfile import TemporaryDirectory
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
+from release.file_access import write_atomic
 from release.package_identity import (
-    is_reparse_point, outdated_installation, read_build_id, require_build_id, update_backup,
+    BUILD_ID_FIELD, RUNTIME_ID_FIELD, is_reparse_point, outdated_installation,
+    read_package_identity, require_build_id, require_installed_identity, update_backup,
 )
 from recomp_release_preflight import (
     CONTROLLER_SLOTS,
@@ -151,7 +153,7 @@ def publish_update(staging, output, expected, rename):
             raise OSError(f"Einrichtung fehlgeschlagen ({error}). Die vorherige Installation liegt unter {backup}.") from error
 
 
-def install(iso_path, runtime_root, output, *, expected_build_id=None, upgrade=False):
+def install(iso_path, runtime_root, output, *, expected_build_id=None, runtime_id=None, upgrade=False):
     from import_disc import prepare_disc, pycdlib, rename_when_released
     from pycdlib.pycdlibexception import PyCdlibException
 
@@ -190,6 +192,11 @@ def install(iso_path, runtime_root, output, *, expected_build_id=None, upgrade=F
         except PyCdlibException as error:
             raise ValueError("Die ISO enthält keine lesbare Ape-Escape-3-Disc der erwarteten Version.") from error
         count = attach_disc(runtime_root, staging, expected_build_id=expected_build_id)
+        if runtime_id is not None:
+            marker = staging / MANIFEST
+            manifest = package_manifest(staging, MANIFEST)
+            manifest[RUNTIME_ID_FIELD] = runtime_id
+            write_atomic(marker, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
         if upgrade:
             publish_update(staging, output, expected_build_id, rename_when_released)
         else:
@@ -218,6 +225,7 @@ def main(argv=None):
     parser.add_argument("--input-bindings", type=Path, help="Lokale JSON-Datei mit Eingabebelegung.")
     parser.add_argument("--live-input-bindings", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--target-fps", type=int, choices=DISPLAY_RATES, default=50, help=argparse.SUPPRESS)
+    parser.add_argument("--background-controller", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--vsync", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--show-stats", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--resolution-scale", type=int, choices=(1, 2, 3), help="Interne PS2-Renderauflösung vervielfachen.")
@@ -226,6 +234,8 @@ def main(argv=None):
         parser.error("Die Laufzeit muss zwischen 1 und 180 Minuten liegen.")
     if args.launcher_ui and (args.capture_pad or args.iso or args.runtime_root):
         parser.error("--launcher-ui ist nur beim Start eines eingerichteten Spiels mit Live-Eingabe verfügbar.")
+    if args.background_controller and not args.launcher_ui:
+        parser.error("--background-controller erfordert --launcher-ui")
     if (args.target_fps != 50 or args.vsync or args.show_stats) and not args.launcher_ui:
         parser.error("Anzeigeoptionen erfordern --launcher-ui.")
     if args.live_input_bindings is not None and not args.launcher_ui:
@@ -234,13 +244,21 @@ def main(argv=None):
         parser.error("--upgrade erfordert --prepare-only, --iso und --runtime-root.")
     output = args.root.parent.resolve() / args.root.name
     try:
-        expected_build_id = read_build_id(TOOLS.parent)
+        identity = read_package_identity(TOOLS.parent)
+        expected_build_id = identity.build_id if identity else None
+        runtime_id = identity.runtime_id if identity else None
         if args.upgrade:
-            count = install(args.iso, args.runtime_root, output, expected_build_id=expected_build_id, upgrade=True)
+            count = install(args.iso, args.runtime_root, output, expected_build_id=expected_build_id,
+                            runtime_id=runtime_id, upgrade=True)
             print(f"{count} Paketdateien eingerichtet und geprüft.")
             return 0
-        if expected_build_id is not None and (output / MANIFEST).is_file():
-            require_build_id(package_manifest(output, MANIFEST), expected_build_id)
+        if identity and (output / MANIFEST).is_file():
+            manifest = package_manifest(output, MANIFEST)
+            require_installed_identity(manifest, identity)
+            if manifest.get(BUILD_ID_FIELD) != identity.build_id:
+                # The UI only reads the seal. Verify the actual incoming package before reusing a build.
+                if read_package_identity(TOOLS.parent, verify_files=True) != identity:
+                    raise ValueError("Das Paket wurde während der Prüfung geändert.")
         if args.list_controllers:
             if (args.iso or args.runtime_root or args.capture_pad or args.controller_slot != "auto"
                     or args.controller_guid is not None or args.input_bindings is not None
@@ -261,7 +279,7 @@ def main(argv=None):
             iso_path = args.iso if args.iso is not None else choose_iso()
             if iso_path is None:
                 return 0
-            count = install(iso_path, runtime_root, output, expected_build_id=expected_build_id)
+            count = install(iso_path, runtime_root, output, expected_build_id=expected_build_id, runtime_id=runtime_id)
             print(f"{count} Paketdateien eingerichtet und geprüft.")
             if args.prepare_only:
                 return 0
@@ -270,7 +288,7 @@ def main(argv=None):
                       controller_slot=args.controller_slot, controller_guid=args.controller_guid,
                       input_bindings=args.input_bindings, launcher_ui=args.launcher_ui,
                       live_input_bindings=args.live_input_bindings, target_fps=args.target_fps,
-                      vsync=args.vsync, show_stats=args.show_stats)
+                      vsync=args.vsync, show_stats=args.show_stats, background_controller=args.background_controller)
     except ImportError as error:
         print(f"Einrichtung fehlgeschlagen. Python-Abhängigkeit fehlt ({error.name}).", file=sys.stderr)
         if error.name == "pycdlib":

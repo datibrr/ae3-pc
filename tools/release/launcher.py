@@ -47,7 +47,7 @@ import launcher_windows
 from file_access import retry_locked, write_atomic
 from launcher_updates import PROJECT
 from launcher_text import GERMAN_GUIDE, Text
-from package_identity import outdated_installation, read_build_id, require_build_id
+from package_identity import compatible_installation, outdated_installation, read_build_id, read_package_identity, require_build_id
 from toolchain import MAX_ROOT_LENGTH, windows_path_length
 
 STEP = re.compile(r"^\s*SCHRITT\s+(\d{1,9})\s*/\s*(\d{1,9})(?:\s+(.*))?$")
@@ -57,20 +57,23 @@ PERCENT = re.compile(r"(?<![\w.,+\-])([0-9]{1,3}(?:[.,][0-9]+)?)\s*%")
 
 def package_problem():
     try:
-        expected = read_build_id(ROOT)
-        if expected is not None and MARKER.is_file():
-            require_build_id(json.loads(MARKER.read_bytes()), expected)
+        identity = read_package_identity(ROOT)
+        return bool(identity and MARKER.is_file() and
+                    not compatible_installation(json.loads(MARKER.read_bytes()), identity))
     except (OSError, ValueError):
         return True
-    return False
 
 
 def pending_update():
     try:
-        expected = read_build_id(ROOT)
+        identity = read_package_identity(ROOT)
+        if identity is None:
+            return False
+        if MARKER.is_file() and compatible_installation(json.loads(MARKER.read_bytes()), identity):
+            return False
     except (OSError, ValueError):
         return False
-    return outdated_installation(MARKER.parent, MARKER.name, expected) is not None
+    return outdated_installation(MARKER.parent, MARKER.name, identity.build_id) is not None
 
 
 def parse_progress(line: str) -> tuple[int | None, int | None, float | None]:
@@ -276,7 +279,8 @@ TEXT = "#f4f7ff"
 MUTED = "#b0bfd8"
 ACCENT = "#ffda48"
 CYAN = "#59e5de"
-LOG_STYLE = dict(bg=PANEL, fg=MUTED, font=("Consolas", 10), relief="flat", padx=10, pady=8)
+LOG_STYLE = dict(bg=PANEL, fg=MUTED, font=("Consolas", 10), relief="flat", borderwidth=0,
+                 highlightthickness=0, padx=10, pady=8)
 OPTIONS = LOCAL / "launcher-options.json"
 BINDINGS = LOCAL / "input-bindings.json"
 
@@ -313,12 +317,12 @@ def crash_report(code: int, tail: list[str]) -> str:
 
 
 def log_view(parent, height: int) -> tk.Text:
-    area = ttk.Frame(parent)
+    area = ttk.Frame(parent, style="Panel.TFrame")
     area.pack(fill="both", expand=True)
     view = tk.Text(area, height=height, width=66, wrap="char", **LOG_STYLE)
-    scroll = ttk.Scrollbar(area, command=view.yview)
+    scroll = ttk.Scrollbar(area, style="Log.Vertical.TScrollbar", command=view.yview)
     view.configure(yscrollcommand=scroll.set)
-    scroll.pack(side="right", fill="y")
+    scroll.pack(side="right", fill="y", padx=(0, 4), pady=4)
     view.pack(side="left", fill="both", expand=True)
     return view
 
@@ -344,6 +348,7 @@ def read_options():
         "controller_guid": guid.lower() if isinstance(guid, str) and launcher_input.GUID.fullmatch(guid) else "",
         "controller_name": " ".join(name.split())[:80] if isinstance(name, str) else "",
         "target_fps": rate if type(rate) is int and rate in DISPLAY_RATES else 50,
+        "background_controller": data.get("background_controller") is True,
         "vsync": data.get("vsync") is True,
         "show_stats": data.get("show_stats") is True,
         "direct_play": data.get("direct_play") is True,
@@ -393,8 +398,26 @@ def configure_theme(window: tk.Tk) -> None:
     style.map("TRadiobutton", background=[("active", PANEL)], foreground=[("active", CYAN)])
     style.configure("Horizontal.TProgressbar", troughcolor=PANEL, background=CYAN,
                     lightcolor=CYAN, darkcolor=CYAN, bordercolor=PANEL, thickness=10)
-    style.configure("Vertical.TScrollbar", troughcolor=BACKGROUND, background="#354461",
-                    arrowcolor=MUTED, bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL)
+    # Keep ttk's drag and page bindings, without the arrow buttons on short logs.
+    scrollbar = "Log.Vertical.TScrollbar"
+    thumb = "Log.Vertical.Scrollbar.thumb"
+    if thumb not in style.element_names():
+        unit = window.winfo_fpixels("1i") / 96
+        width, height = round(14 * unit), round(30 * unit)
+        images = []
+        for color in ("#718bad", "#a4c6ea", CYAN, PANEL):
+            image = tk.PhotoImage(master=window, width=width, height=height)
+            for inset, top in ((2, 3), (3, 1), (5, 0)):
+                x, y = round(inset * unit), round(top * unit)
+                image.put(color, to=(x, y, width - x, height - y))
+            images.append(image)
+        window.scroll_images = images
+        style.element_create(thumb, "image", images[0], ("disabled", images[3]),
+                             ("pressed", images[2]), ("active", images[1]), border=round(5 * unit))
+    style.layout(scrollbar, [("Vertical.Scrollbar.trough", {"sticky": "nswe", "children": [
+        (thumb, {"sticky": "nswe", "expand": True}),
+    ]})])
+    style.configure(scrollbar, troughcolor=PANEL, bordercolor=PANEL)
 
 
 def load_beacon(window, size):
@@ -607,6 +630,8 @@ class Launcher:
         else:
             picker.populate({}, "after_setup")
             picker.button.state(["disabled"])
+        background = tk.BooleanVar(dialog, value=self.options.get("background_controller", False))
+        ttk.Checkbutton(panel, text=self.t("background_controller"), variable=background).pack(anchor="w", pady=(4, 0))
         section("updates", "update_hint")
         automatic = tk.BooleanVar(dialog, value=self.options["auto_updates"])
         ttk.Checkbutton(panel, text=self.t("auto_check"), variable=automatic).pack(anchor="w")
@@ -620,6 +645,7 @@ class Launcher:
         def apply():
             selected = dict(self.options, language=language.get(), controller_slot=picker.slot,
                             controller_guid=picker.guid, controller_name=picker.name,
+                            background_controller=background.get(),
                             direct_play=direct.get(), auto_updates=automatic.get())
             try:
                 save_options(selected)
@@ -905,6 +931,8 @@ class Launcher:
         footer = ttk.Frame(self.body)
         footer.pack(side="bottom", fill="x", pady=(8, 0))
         self.abort = ttk.Button(footer, text=self.t("cancel"), command=self.cancel_build)
+        ttk.Label(footer, text=self.t("build_load"), style="Note.TLabel",
+                  wraplength=round(465 * self.unit)).pack(side="left")
         ttk.Label(self.body, text=self.t("log")).pack(anchor="w")
         self.log = log_view(self.body, 6)
         self.log.configure(state="disabled")
@@ -1124,7 +1152,7 @@ class Launcher:
     def show_line(self, line: str) -> None:
         at_end = self.log.yview()[1] >= 0.999
         self.log.configure(state="normal")
-        self.log.insert("end", line + "\n")
+        self.log.insert("end", ("\n" if self.log_lines else "") + line)
         if self.log_lines == 500:
             self.log.delete("1.0", "2.0")
         else:
@@ -1234,6 +1262,8 @@ class Launcher:
             args.extend(["--target-fps", str(target)])
         if self.options.get("vsync", False):
             args.append("--vsync")
+        if self.options.get("background_controller", False):
+            args.append("--background-controller")
         if self.options.get("show_stats", False):
             args.append("--show-stats")
         slot = self.options["controller_slot"]

@@ -690,5 +690,32 @@
         "sha256": "3cbfb187a711d32b70a1e77a43175d89d7eb90476c6623355a8cc19bdc324bc6"
       }
     }
+  },
+  "background_controller": {
+    "patch": {
+      "path": "patches/30-background-controller.patch",
+      "bytes": 2941,
+      "sha256": "5ad6a91f8439277ba35612235fbfde406fe9ff94ea4c17d9fd5ec45e5e82c739"
+    },
+    "before": {
+      "ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp": {
+        "bytes": 310652,
+        "sha256": "395a9ca965bcae7969fd30cd95be09eaeeecf2e72b4cee27076c6302155d08ae"
+      },
+      "ps2xRuntime/src/lib/host_glfw_pad_probe.h": {
+        "bytes": 7298,
+        "sha256": "35b2af234856585693788b1b5f88e1485d60b74a9224349f0b7f8c5c3af818cc"
+      }
+    },
+    "after": {
+      "ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp": {
+        "bytes": 311524,
+        "sha256": "d525395d56b7cd3c4d60692ab51bcb31319ea556d44c2a2a097a6b6c0b385fc0"
+      },
+      "ps2xRuntime/src/lib/host_glfw_pad_probe.h": {
+        "bytes": 7482,
+        "sha256": "76fe59415b55bbe1573ce6be36c5df50b122c41b0f2829914e9e1837fd0bad11"
+      }
+    }
   }
 }

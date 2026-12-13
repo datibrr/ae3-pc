@@ -1,0 +1,61 @@
+--- a/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
++++ b/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
+@@ -6383,6 +6383,9 @@
+     int assignedPadSlot = -1;
+     std::string assignedPadGuid;
+     std::optional<ae3::host::InputBindings> inputBindings;
++    const char *backgroundOption = std::getenv("PS2X_HOST_BACKGROUND_CONTROLLER");
++    const bool backgroundController = hostSettingsEnabled && launcherUi &&
++                                      backgroundOption && std::strcmp(backgroundOption, "1") == 0;
+     const char *liveInputOption = std::getenv("PS2X_HOST_LIVE_INPUT_BINDINGS");
+     const bool liveInputBindings = hostSettingsEnabled && launcherUi &&
+                                    liveInputOption && std::strcmp(liveInputOption, "1") == 0;
+@@ -6444,7 +6447,11 @@
+ #if defined(PLATFORM_VITA)
+         padHost.publishHostInput();
+ #else
+-        bool acceptLiveInput = !requireWindowFocus || IsWindowFocused();
++        const bool focused = !requireWindowFocus || IsWindowFocused();
++        bool acceptLiveInput = focused;
++#if defined(_WIN32) && defined(AE3_HOST_GLFW_PAD_PROBE)
++        acceptLiveInput = focused || (backgroundController && padProbe.has_value());
++#endif
+ #if defined(_WIN32)
+         if (hostSettingsEnabled)
+         {
+@@ -6502,8 +6509,16 @@
+                           << " guid=" << std::quoted(info.guid) << '\n';
+             };
+             const int selected =
+-                padProbe->sample(IsWindowFocused(), readGlfw, isActive, reportFocus, reportPad, reportSelection);
+-            const ae3::host::ScopedProbeGamepad choose(selected, inputBindings ? &*inputBindings : nullptr);
++                padProbe->sample(focused, readGlfw, isActive, reportFocus, reportPad, reportSelection);
++            // Never forward keyboard input from another application.
++            std::optional<ae3::host::InputBindings> controllerOnly;
++            if (!focused && acceptLiveInput)
++            {
++                controllerOnly = inputBindings.value_or(ae3::host::InputBindings{});
++                controllerOnly->disableKeyboard();
++            }
++            const auto &activeBindings = controllerOnly ? controllerOnly : inputBindings;
++            const ae3::host::ScopedProbeGamepad choose(selected, activeBindings ? &*activeBindings : nullptr);
+             padHost.publishHostInput(acceptLiveInput);
+             return;
+         }
+--- a/ps2xRuntime/src/lib/host_glfw_pad_probe.h
++++ b/ps2xRuntime/src/lib/host_glfw_pad_probe.h
+@@ -38,6 +38,14 @@
+     static constexpr int Buttons = 16, Axes = 4;
+     static constexpr int KeyboardCount = Buttons + 2 * Axes;
+     static constexpr int Count = KeyboardCount + Buttons + Axes;
++
++    InputBindings() noexcept { m_values.fill(Default); }
++
++    void disableKeyboard() noexcept
++    {
++        for (int i = 0; i < KeyboardCount; ++i)
++            m_values[i] = 0;
++    }
+ 
+     explicit InputBindings(const char *wire)
+     {

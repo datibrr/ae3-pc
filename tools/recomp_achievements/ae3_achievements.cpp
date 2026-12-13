@@ -205,8 +205,7 @@ struct Session
 {
     Events sent;
     unsigned frames = 0;
-    bool initial = true;
-    unsigned idle = 0;
+    bool baselinePending = true;
     Session()
     {
         rl_ach_set_info("ae3-pc", "0.2.0-beta.1");
@@ -231,17 +230,19 @@ bool ae3AchievementsEnabled() noexcept
     return enabled;
 }
 
-void ae3AchievementFrame(const uint8_t *ram, bool playable) noexcept
+void ae3AchievementFrame(const uint8_t *ram, bool playable, bool loadMenu) noexcept
 {
     try
     {
         static Session s;
         rl_ach_frame();
-        if (!playable)
+        // The title's load dialog marks a possible slot change. A cutscene
+        // or stage transition can also hide the character for several seconds.
+        if (loadMenu)
+            s.baselinePending = true;
+        if (!playable || loadMenu)
         {
             s.frames = 0;
-            if (s.idle < 100)
-                ++s.idle;
             return;
         }
         if (++s.frames % 25)
@@ -249,10 +250,7 @@ void ae3AchievementFrame(const uint8_t *ram, bool playable) noexcept
         Events e;
         if (!Snapshot{ram}.evaluate(e))
             return;
-        // If the active character changed during an inactive interval, do not
-        // award ranked progress for events that may belong to another save.
-        bool earlier = s.initial || s.idle >= 100;
-        s.idle = 0;
+        const bool earlier = s.baselinePending;
         bool notified = false;
         for (auto &name : e)
             if (s.sent.insert(name).second)
@@ -267,7 +265,7 @@ void ae3AchievementFrame(const uint8_t *ram, bool playable) noexcept
                 else
                     rl_ach_event(name.c_str());
             }
-        s.initial = false;
+        s.baselinePending = false;
     }
     catch (...)
     {

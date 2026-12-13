@@ -39,6 +39,14 @@ public:
     static constexpr int KeyboardCount = Buttons + 2 * Axes;
     static constexpr int Count = KeyboardCount + Buttons + Axes;
 
+    InputBindings() noexcept { m_values.fill(Default); }
+
+    void disableKeyboard() noexcept
+    {
+        for (int i = 0; i < KeyboardCount; ++i)
+            m_values[i] = 0;
+    }
+
     explicit InputBindings(const char *wire)
     {
         const char *end = wire + std::strlen(wire);

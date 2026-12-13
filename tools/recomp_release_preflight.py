@@ -962,7 +962,8 @@ def repository_guest_lock():
 
 def launch(root, minutes, prepare_only, no_card, muted, *, resolution_scale=None, capture_pad=False,
            replay_pad=False, controller_slot="auto", controller_guid=None, input_bindings=None,
-           launcher_ui=False, live_input_bindings=None, target_fps=50, vsync=False, show_stats=False):
+           launcher_ui=False, live_input_bindings=None, target_fps=50, vsync=False, show_stats=False,
+           background_controller=False):
     """Start from the staged installation using only its relative inputs.
 
     A recorded pad tape replaces the controller only when the caller asks for it
@@ -978,6 +979,8 @@ def launch(root, minutes, prepare_only, no_card, muted, *, resolution_scale=None
     profile = runtime_profile(profile)
     if type(target_fps) is not int or target_fps not in DISPLAY_RATES or type(vsync) is not bool or type(show_stats) is not bool:
         raise ValueError("Ungültige Anzeigeoptionen.")
+    if type(background_controller) is not bool or (background_controller and not launcher_ui):
+        raise ValueError("Controller im Hintergrund erfordert den interaktiven Launcher.")
     if (target_fps != 50 or vsync or show_stats) and not launcher_ui:
         raise ValueError("Anzeigeoptionen erfordern das sichtbare Spiel mit Launcher-Menü.")
     if live_input_bindings is not None and not launcher_ui:
@@ -1001,6 +1004,8 @@ def launch(root, minutes, prepare_only, no_card, muted, *, resolution_scale=None
         profile[LAUNCHER_UI_ENV] = "1"
         if target_fps != 50:
             profile["PS2X_HOST_TARGET_FPS"] = str(target_fps)
+        if background_controller:
+            profile["PS2X_HOST_BACKGROUND_CONTROLLER"] = "1"
         if vsync:
             profile["PS2X_HOST_VSYNC"] = "1"
         if show_stats:
@@ -1017,8 +1022,10 @@ def launch(root, minutes, prepare_only, no_card, muted, *, resolution_scale=None
     capture_live = profile.get(LIVE_PAD_CAPTURE) == "1"
     live_input_supported = False
     needs_display = target_fps != 50 or vsync or show_stats
-    if minutes is None or capture_live or fixed_slot or bindings is not None or live_input_bindings is not None or needs_display:
+    if minutes is None or capture_live or fixed_slot or bindings is not None or live_input_bindings is not None or needs_display or background_controller:
         with runner.open("rb") as source, mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as executable:
+            if background_controller and executable.find(b"PS2X_HOST_BACKGROUND_CONTROLLER\x00") == -1:
+                raise ValueError("Dieser Runner unterstützt noch keine Controller-Eingaben im Hintergrund.")
             if needs_display and executable.find(b"PS2X_HOST_TARGET_FPS\x00") == -1:
                 raise ValueError("Dieser Runner unterstützt die Anzeigeoptionen noch nicht. Bitte das Spiel neu bauen.")
             if minutes is None and executable.find(NO_TIME_LIMIT.encode("ascii") + b"\x00") == -1:

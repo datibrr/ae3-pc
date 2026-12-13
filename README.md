@@ -7,9 +7,15 @@
   Ape Escape 3 PC
 </h1>
 
+<p align="center">
+  <a href="https://github.com/datibrr/ae3-pc/releases/tag/v0.2.0-beta.1"><img src="https://img.shields.io/badge/Windows-v0.2.0--beta.1-0969da" alt="Windows v0.2.0-beta.1"></a>
+</p>
+
 An unofficial native Windows port of *Ape Escape 3*. Play the single-player campaign with a keyboard or controller using **your own European PS2 disc image (SCES-53642)**.
 
-**[Download the Windows beta](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.0-beta.1)** · [Setup](#play-the-windows-beta) · [Known issues](#known-issues) · [Planned features](#planned-features) · [Source code](SOURCE.md)
+**[Download the Windows beta](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.0-beta.1)** · **[Open in RecompLauncher](https://recomplauncher.com/game/ae3-pc)**
+
+[Setup](#play-the-windows-beta) · [Saves and updates](#saves-and-updates) · [Known issues](#known-issues) · [Planned features](#planned-features) · [Source code](SOURCE.md)
 
 ## Campaign progress
 
@@ -32,6 +38,8 @@ Testing continues for Time Attack, Survival and the three minigames.
 - **Remap controls** for keyboard and controller, invert individual stick axes and choose which controller to use.
 - Play in **British English, French, German, Italian or Spanish** using the European disc.
 - Use the **English or German launcher** to check for updates, change settings or skip straight to the game after setup.
+- **Easy Setup** lets you select your European PS2 ISO in RecompLauncher. **Verified Copies** checks whether it matches the known European disc image.
+- **Automatic save transfer** keeps all your save slots when you [update in place](#saves-and-updates) through RecompLauncher.
 
 ## Play the Windows beta
 
@@ -86,7 +94,7 @@ Git applies source patches during setup. You don’t need a GitHub account.
 
 The launcher can check for updates, including betas, and open the GitHub release page for a manual download.
 
-For an update in RecompLauncher, finish saving and close the game before updating. Setup rebuilds from your ISO, carries over the memory card and keeps the previous installation as a backup.
+**Updating from the first beta in RecompLauncher?** Keep your European ISO handy. Setup needs it to rebuild the game. It automatically copies your memory card and keeps the previous installation as a backup.
 
 For a manual ZIP update:
 

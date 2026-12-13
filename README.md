@@ -25,8 +25,6 @@ These results come from a full campaign playthrough across several Windows devel
 
 Testing continues for Time Attack, Survival and the three minigames.
 
-<img width="1920" height="1004" alt="Ape Escape 3 running on Windows" src="https://github.com/user-attachments/assets/e8af8519-802b-40bc-b944-4a60b74c848e" />
-
 ## PC features
 
 - Choose **4:3 or 16:9**, adjust internal resolution from 1× to 3× and switch between windowed and borderless fullscreen.

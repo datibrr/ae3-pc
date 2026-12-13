@@ -2,7 +2,7 @@
 
 This repository contains the port sources for Windows v0.2.0-beta.1. The source files shared with the Windows ZIP retain their package paths and contents.
 
-Tested Windows ZIP SHA-256 `06d6f883662dcb2ae77b82b5057e2f0b05b6bb915546009eab73ad482a00e953`.
+Windows ZIP SHA-256 `3c053d5bfba54d9cc15e20dc3c1c4d3d72df22ab53a4cb4104d8b93ced5de7ac`. The installer build inputs match the tested package. This ZIP adds the PAL ISO verification entry to the RecompLauncher manifest.
 
 | Component | Source |
 | --- | --- |

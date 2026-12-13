@@ -33,6 +33,7 @@ from compile_generated import (  # noqa: E402
 )
 from release.package_identity import BUILD_ID_FIELD, GROUPED_TEST_MARKER, read_build_id  # noqa: E402
 from resume_generated import RESUME_REBUILD_REQUIRED  # noqa: E402
+from file_access import retry_locked, write_atomic  # noqa: E402
 from toolchain import MAX_ROOT_LENGTH, windows_path_length  # noqa: E402
 
 
@@ -490,9 +491,7 @@ def identity(cfg):
 
 
 def save_state(path, state):
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(path)
+    write_atomic(path, json.dumps(state, indent=2) + "\n")
 
 
 def open_state(cfg, resume, fresh=False):
@@ -514,7 +513,7 @@ def open_state(cfg, resume, fresh=False):
         return state
     if not path.is_file():
         raise BuildError(f"Kein fortsetzbarer Bau gefunden: {path} fehlt. Ohne --resume neu beginnen.")
-    state = read_json(path)
+    state = retry_locked(read_json, path)
     expected = identity(cfg)
     changed = [key for key, value in expected.items() if state.get(key) != value]
     if state.get("grouped_ee", False) != cfg.grouped_ee:
@@ -531,7 +530,7 @@ def set_aside(output):
     for index in range(1, 1000):
         target = output.with_name(f"{output.name}.abgebrochen-{index}")
         if not target.exists():
-            output.rename(target)
+            retry_locked(output.rename, target)
             return target
     raise BuildError(f"Zu viele abgebrochene Versuche neben {output}.")
 
@@ -572,7 +571,7 @@ class NinjaProgress:
 
 
 def execute(command, log, env, progress=None, interval=2.0):
-    with log.open("ab") as stream:
+    with retry_locked(log.open, "ab") as stream:
         stream.write(f"\n$ {subprocess.list2cmdline(map(str, command))}\n".encode("utf-8"))
         stream.flush()
         # Niedrige Priorität erbt sich auf Ninja und alle Compilerläufe: der Rechner bleibt bedienbar.
@@ -592,9 +591,11 @@ def execute(command, log, env, progress=None, interval=2.0):
     return process.returncode
 
 
-def tail(log, lines=30):
+def tail(log, lines=30, *, start=0):
     try:
-        text = log.read_bytes()[-8000:].decode("utf-8", errors="replace")
+        with retry_locked(log.open, "rb") as stream:
+            stream.seek(max(start, stream.seek(0, os.SEEK_END) - 8000))
+            text = stream.read().decode("utf-8", errors="replace")
     except OSError:
         return ""
     return "\n".join(text.splitlines()[-lines:])
@@ -607,7 +608,7 @@ def run_steps(cfg, steps, state, env, executor=execute, emit=print):
     completed = state["completed"]
     if completed != [step.name for step in steps[:len(completed)]]:
         raise BuildError("Die gespeicherten Bauschritte passen nicht zum aktuellen Bauplan.")
-    logs.mkdir(exist_ok=True)
+    retry_locked(logs.mkdir, exist_ok=True)
     for index, step in enumerate(steps, 1):
         emit(f"SCHRITT {index}/{total} {step.name}", flush=True)
         if index <= len(completed):
@@ -626,15 +627,31 @@ def run_steps(cfg, steps, state, env, executor=execute, emit=print):
             else:
                 emit(f"  unvollständige Ausgabe verschoben nach {set_aside(step.output)}", flush=True)
         if step.prepare is not None:
-            step.prepare()
+            retry_locked(step.prepare)
         log = logs / f"{index:02}-{step.name}.log"
         progress = NinjaProgress(step.progress_log, emit, step.progress_unit) if step.progress_log is not None else None
-        status = executor(command, log, env, progress)
-        if command is step.resume_command and status == RESUME_REBUILD_REQUIRED:
-            emit(f"  Compiler-Eingaben geändert. Alter Bau gesichert unter {set_aside(step.output)}.", flush=True)
-            status = executor(step.command, log, env, progress)
+        for attempt in range(2):
+            # Logs are appended on resume. Never retry because of a previous run's lock.
+            start = retry_locked(log.stat).st_size if log.exists() else 0
+            status = executor(command, log, env, progress)
+            if command is step.resume_command and status == RESUME_REBUILD_REQUIRED:
+                emit(f"  Compiler-Eingaben geändert. Alter Bau gesichert unter {set_aside(step.output)}.", flush=True)
+                command = step.command
+                start = retry_locked(log.stat).st_size if log.exists() else 0
+                status = executor(command, log, env, progress)
+            if not status:
+                break
+            details = tail(log, start=start)
+            if attempt or not re.search(r"\[WinError (5|32|33)\]", details):
+                break
+            # Only repeat a clean step or a compiler job with a verified resume point.
+            if step.output is not None and step.output.exists():
+                if step.resume_command is None or not resumable_compile(step.output):
+                    break
+                command = step.resume_command
+            emit("  Windows blockiert den Dateizugriff. Ein weiterer Versuch folgt automatisch.", flush=True)
+            time.sleep(2)
         if status:
-            details = tail(log)
             raise BuildError(f"SCHRITT {index}/{total} {step.name} ist mit Status {status} fehlgeschlagen. "
                              f"Protokoll: {log}" + (f"\n{details}" if details else "")
                              + "\nNach der Behebung mit „Bau fortsetzen“ (--resume) weitermachen; "
@@ -710,8 +727,8 @@ def build(cfg, resume, environment=developer_environment, executor=execute, emit
         if not path.is_dir():
             raise BuildError(f"{label} fehlt: {path}")
     emit("Vorab-Bauteile werden geprüft …", flush=True)
-    cfg.manifest_sha256, cfg.recompiler_sha256, cfg.prebuilt_groups = verify_prebuilt(cfg.prebuilt)
-    cfg.package_build_id = read_build_id(PROJECT, verify_files=True)
+    cfg.manifest_sha256, cfg.recompiler_sha256, cfg.prebuilt_groups = retry_locked(verify_prebuilt, cfg.prebuilt)
+    cfg.package_build_id = retry_locked(read_build_id, PROJECT, verify_files=True)
     if cfg.package_build_id and cfg.grouped_ee != (PROJECT / GROUPED_TEST_MARKER).is_file():
         raise BuildError("Dieser Bau muss den im Paket festgelegten Kompiliermodus verwenden.")
     if cfg.package_build_id and any(

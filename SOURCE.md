@@ -1,8 +1,8 @@
 # Source for Ape Escape 3 PC
 
-This repository contains the port sources for Windows v0.2.0-beta.1. The source files shared with the Windows ZIP retain their package paths and contents.
+This repository contains the port sources for Windows v0.2.1. The source files shared with the Windows ZIP retain their package paths and contents.
 
-Windows ZIP SHA-256 `3c053d5bfba54d9cc15e20dc3c1c4d3d72df22ab53a4cb4104d8b93ced5de7ac`. The installer build inputs match the tested package. This ZIP adds the PAL ISO verification entry to the RecompLauncher manifest.
+Windows ZIP SHA-256 `87717c37565e128cf42af273d4941e34d0aa07dde20dc656590de60d3c052bb6`.
 
 | Component | Source |
 | --- | --- |

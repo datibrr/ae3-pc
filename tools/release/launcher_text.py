@@ -185,9 +185,27 @@ STRINGS = {
         "Build cancelled. You can resume it later.",
         "Der Bau wurde abgebrochen. Du kannst ihn später fortsetzen.",
     ),
+    "build_access": (
+        "{phase}\nWindows blocked file access (error {winerror}).\n\n"
+        "Close other apps using the installation folder and choose “Resume build”. "
+        "If it happens again, check your write permissions for that folder.\nDetails in local/launcher-build.log",
+        "{phase}\nWindows hat den Dateizugriff verweigert (Fehler {winerror}).\n\n"
+        "Schließe andere Programme, die den Installationsordner verwenden, und wähle „Bau fortsetzen“. "
+        "Falls der Fehler erneut auftritt, prüfe deine Schreibrechte für diesen Ordner.\nDetails in local/launcher-build.log",
+    ),
+    "build_space": (
+        "{phase}\nThe drive is full. Free up space and choose “Resume build”.",
+        "{phase}\nDas Laufwerk ist voll. Schaffe Platz und wähle „Bau fortsetzen“.",
+    ),
+    "build_path": (
+        "{phase}\nThe file path is too long. Use a shorter installation path.",
+        "{phase}\nDer Dateipfad ist zu lang. Wähle einen kürzeren Installationspfad.",
+    ),
     "build_failed": (
-        "Build failed (code {code}).\nSee local/launcher-build.log for details.",
-        "Der Bau ist fehlgeschlagen (Code {code}).\nDas vollständige Protokoll steht in local/launcher-build.log.",
+        "{phase}\nBuild stopped (code {code}). Choose “Resume build” to retry. "
+        "If it stops again, include local/launcher-build.log in your bug report.",
+        "{phase}\nDer Bau wurde unterbrochen (Code {code}). Wähle „Bau fortsetzen“. "
+        "Falls der Bau erneut stoppt, füge deinem Fehlerbericht local/launcher-build.log bei.",
     ),
     "preparing": ("Setting up the game …", "Das Spiel wird eingerichtet …"),
     "almost": (

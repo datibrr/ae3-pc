@@ -9,6 +9,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -32,7 +33,6 @@ EXPECTED = {
 sys.path.insert(0, str(FORM13))
 from extract_vu0_code import extract
 from generate_clean_form13 import generate as form13, sha
-from form13_normal import generate_normal_source
 
 
 def git_apply(directory, patch, strip=1):
@@ -105,7 +105,21 @@ def write_hot(code, core, output, scratch):
     shutil.copyfile(scheduled / HOT_CONTROL, output / HOT_CONTROL)
 
 
+def publish_inputs(ready, output):
+    """Wait for Windows to release newly written files without replacing another build."""
+    for attempt in range(10):
+        try:
+            ready.rename(output)
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in (5, 32, 33) or output.exists() or attempt == 9:
+                raise
+            time.sleep(0.5 * (attempt + 1))
+
+
 def prepare(elf, core, output):
+    from form13_normal import generate_normal_source
+
     local = (ROOT / "local").resolve()
     if output == local or not output.is_relative_to(local) or output.exists():
         raise ValueError("Choose a new private output under local/.")
@@ -137,7 +151,7 @@ def prepare(elf, core, output):
         report = dict(complete=True, vu0_image_sha256=sha(code), core_sha256=core_sha256, form13_variant=variant,
                       outputs=pins, compiler_runs=0, guest_runs=0)
         (ready / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        ready.rename(output)
+        publish_inputs(ready, output)
     print(f"{len(pins)} verified VU0 build inputs under {output}")
 
 

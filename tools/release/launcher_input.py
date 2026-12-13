@@ -6,6 +6,8 @@ import subprocess
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from file_access import write_atomic
+
 
 BUTTONS = ("Up", "Down", "Left", "Right", "Cross", "Circle", "Square", "Triangle",
            "L1", "R1", "L2", "R2", "L3", "R3", "Start", "Select")
@@ -193,9 +195,7 @@ def read_bindings(path):
 
 def write_bindings(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(path)
+    write_atomic(path, json.dumps(data, indent=2) + "\n", attempts=3)
 
 
 def input_args(path):

@@ -44,6 +44,7 @@ sys.dont_write_bytecode = True
 import launcher_input
 import launcher_updates
 import launcher_windows
+from file_access import retry_locked, write_atomic
 from launcher_updates import PROJECT
 from launcher_text import GERMAN_GUIDE, Text
 from package_identity import outdated_installation, read_build_id, require_build_id
@@ -177,10 +178,8 @@ def read_settings() -> tuple[int, str, int | None]:
 
 def write_settings(scale: int, resume_iso: str, build_jobs: int | None) -> None:
     LOCAL.mkdir(parents=True, exist_ok=True)
-    temporary = SETTINGS.with_suffix(".json.tmp")
     data = {"resolution_scale": scale, "resume_iso": resume_iso, "build_jobs": build_jobs}
-    temporary.write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
-    temporary.replace(SETTINGS)
+    write_atomic(SETTINGS, json.dumps(data, ensure_ascii=False) + "\n", attempts=3)
 
 
 def folder_writable() -> bool:
@@ -356,9 +355,7 @@ def read_options():
 
 def save_options(options):
     OPTIONS.parent.mkdir(parents=True, exist_ok=True)
-    temporary = OPTIONS.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(options) + "\n", encoding="utf-8")
-    temporary.replace(OPTIONS)
+    write_atomic(OPTIONS, json.dumps(options) + "\n", attempts=3)
 
 
 def configure_theme(window: tk.Tk) -> None:
@@ -1049,6 +1046,7 @@ class Launcher:
         self.mode = "build"
         self.cancel = threading.Event()
         self.k = self.n = None
+        self.access_error = None
         self.fraction = 0.0
         self.heading.set(self.t("resuming") if self.want_resume else self.t("starting"))
         self.bar.stop()
@@ -1070,11 +1068,11 @@ class Launcher:
 
     def logged_process(self, script, args, append, cancel=None) -> tuple[int, bool]:
         title = "Bau" if script.name == "build_from_iso.py" else "Einrichtung"
-        with BUILD_LOG.open("ab" if append else "wb") as output:
+        with retry_locked(BUILD_LOG.open, "ab" if append else "wb") as output:
             output.write(f"\n--- {title} ---\n".encode("utf-8"))
             output.flush()
             offset = output.tell()
-            with BUILD_LOG.open("rb") as reader:
+            with retry_locked(BUILD_LOG.open, "rb") as reader:
                 reader.seek(offset)
                 if cancel is not None and cancel.is_set():
                     return 1, True
@@ -1134,12 +1132,17 @@ class Launcher:
         self.log.configure(state="disabled")
         if at_end:
             self.log.see("end")
-        if self.mode != "build" or self.cancel.is_set():
+        if self.mode not in ("build", "prepare") or self.cancel.is_set():
+            return
+        if match := re.search(r"\[WinError (5|32|33|112|206)\]", line):
+            self.access_error = match[1]
+        if self.mode == "prepare":
             return
         k, n, percent = parse_progress(line)
         if k is not None:
             if getattr(self, "build_origin", None) is None:
                 self.build_origin = time.monotonic()
+            self.access_error = None
             self.k, self.n, self.fraction = k, n, 0.0
             self.step_origin = time.monotonic()
             self.compile_origin = None
@@ -1151,6 +1154,7 @@ class Launcher:
                         "runner-objekte": "Runner", "ui-archive": "Interface", "ee-kompilierung": "Game code",
                         "link": "Linking", "lizenzen": "Licences", "laufzeitvorlage": "Runtime",
                         "pruefung": "Verification"}.get(name, name)
+            self.step_name = name
             self.heading.set(self.t("step", k=k, n=n) + (f" · {name}" if name else ""))
         if self.k is not None:
             if percent is not None:
@@ -1167,15 +1171,23 @@ class Launcher:
             rate = (done - first) / (now - start) if now - start >= 30 and done - first >= 20 else None
             self.detail.set(compile_detail(done, total, now - self.build_origin, rate, compile_unit(line), self.t.english))
 
+    def failure_message(self, phase, code):
+        if self.access_error:
+            key = {"112": "build_space", "206": "build_path"}.get(self.access_error, "build_access")
+            return self.t(key, phase=phase, winerror=self.access_error)
+        return self.t("build_failed", phase=phase, code=code)
+
     def built(self, result: tuple[int, bool]) -> None:
         code, cancelled = result
         self.compile_origin = self.build_origin = self.step_origin = None
         if cancelled:
             self.home(self.t("cancelled"))
         elif code != 0:
-            self.error(self.t("build_failed", code=code))
+            phase = (f"{self.k}/{self.n} · {self.step_name}" if self.k else self.t("checking"))
+            self.error(self.failure_message(phase, code))
         else:
             self.mode = "prepare"
+            self.access_error = None
             self.abort.pack_forget()
             self.bar["value"] = 100
             self.heading.set(self.t("preparing"))
@@ -1193,7 +1205,10 @@ class Launcher:
         code, _ = result
         if code != 0 or not MARKER.is_file():
             reason = self.t("code", code=code) if code else self.t("no_game")
-            self.error(self.t("setup_failed", reason=reason))
+            if self.access_error:
+                self.error(self.failure_message(self.t("preparing"), code))
+            else:
+                self.error(self.t("setup_failed", reason=reason))
             return
         self.resume_iso = ""
         try:

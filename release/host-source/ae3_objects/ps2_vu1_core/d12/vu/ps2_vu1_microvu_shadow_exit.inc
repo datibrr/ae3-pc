@@ -1,4 +1,4 @@
-// microVU shadow diagnostic, run() exit. Included inside
+// microVU shadow diagnostic, run() exit (CLAUDE2, 12.11.2026). Included inside
 // VU1Interpreter::run() right after the completion bookkeeping. On completion
 // of a tracked program every predicted field is compared with the interpreter.
 {

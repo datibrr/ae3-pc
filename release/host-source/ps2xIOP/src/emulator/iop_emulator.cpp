@@ -301,9 +301,9 @@ namespace ps2x::iop::detail
 
     }
 
-#if defined(PS2X_IOP_MODULE_ENTRY_PROBE) && PS2X_IOP_MODULE_ENTRY_PROBE
+#if defined(PS2X_SOL1_MODULE_ENTRY_PROBE) && PS2X_SOL1_MODULE_ENTRY_PROBE
     // Observation only, supplied by the isolated native fixture; absent normally.
-    void observeIopModuleEntry(const IopMemory &, const IopCpuState &);
+    void sol1ObserveModuleEntry(const IopMemory &, const IopCpuState &);
 #endif
 
     class IopEmulator::Impl final : public IopGuestExecutor, public IopSpu2Registers
@@ -1815,9 +1815,9 @@ namespace ps2x::iop::detail
             if (moduleEntryStack != 0u)
                 cpu.gpr[29] = moduleEntryStack;
             cpu.gpr[31] = kCallReturnSentinel;
-#if defined(PS2X_IOP_MODULE_ENTRY_PROBE) && PS2X_IOP_MODULE_ENTRY_PROBE
+#if defined(PS2X_SOL1_MODULE_ENTRY_PROBE) && PS2X_SOL1_MODULE_ENTRY_PROBE
             if (moduleEntryStack != 0u)
-                observeIopModuleEntry(memory, cpu);
+                sol1ObserveModuleEntry(memory, cpu);
 #endif
             runCpu(cpu, budget);
             if (requireReturn && (cpu.pc != kCallReturnSentinel || cpu.exception))

@@ -1,4 +1,4 @@
-// Shadow-run interface to the PCSX2 VU1 recompiler.
+// Shadow-run interface to the PCSX2 VU1 recompiler (CLAUDE2, 11.11.2026).
 // This header names no PCSX2 type, so the port's runtime can include it.
 // One VU1 program runs from a start state to its E-bit in private storage;
 // nothing outside the result is touched. Not thread-safe: one owner thread.

@@ -1,5 +1,5 @@
 #pragma once
-// Host keyboard/gamepad state -> PS2 pad record bytes. Pure mapping without raylib,
+// Host keyboard/gamepad state -> PS2 pad record bytes (CLAUDE1, 13.11.2026). Pure mapping without raylib,
 // so the host rules are testable on their own. Bytes 2..7 of the 32-byte record: buttons active low
 // (low byte, high byte), then RX, RY, LX, LY with 0 = left/up, 128 = centre, 255 = right/down.
 #include <cstdint>

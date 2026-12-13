@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import ctypes
 import http.client
 import json
@@ -23,7 +24,6 @@ ROOT = TOOLS.parents[1]
 GROUPED_TEST_MARKER = ROOT / "AE3-GROUPED-TEST.txt"
 LOCAL = ROOT / "local"
 GAME = LOCAL / "game"
-MAX_ROOT_LENGTH = 80  # wie build_from_iso.MAX_ROOT_LENGTH: der Bau legt bis zu 146+21 Zeichen darunter an
 # setup_preview.py schreibt dieses Manifest (recomp_release_preflight.MANIFEST), sobald das Spiel eingerichtet ist.
 MARKER = GAME / "ae3-release-inputs.json"
 TEMPLATE = LOCAL / "release-build" / "windows-runtime"
@@ -46,10 +46,30 @@ import launcher_updates
 import launcher_windows
 from launcher_updates import PROJECT
 from launcher_text import GERMAN_GUIDE, Text
+from package_identity import outdated_installation, read_build_id, require_build_id
+from toolchain import MAX_ROOT_LENGTH, windows_path_length
 
 STEP = re.compile(r"^\s*SCHRITT\s+(\d{1,9})\s*/\s*(\d{1,9})(?:\s+(.*))?$")
 FILES = re.compile(r"EE-Kompilierung:.*\((\d+)/(\d+)\)")
 PERCENT = re.compile(r"(?<![\w.,+\-])([0-9]{1,3}(?:[.,][0-9]+)?)\s*%")
+
+
+def package_problem():
+    try:
+        expected = read_build_id(ROOT)
+        if expected is not None and MARKER.is_file():
+            require_build_id(json.loads(MARKER.read_bytes()), expected)
+    except (OSError, ValueError):
+        return True
+    return False
+
+
+def pending_update():
+    try:
+        expected = read_build_id(ROOT)
+    except (OSError, ValueError):
+        return False
+    return outdated_installation(MARKER.parent, MARKER.name, expected) is not None
 
 
 def parse_progress(line: str) -> tuple[int | None, int | None, float | None]:
@@ -131,7 +151,7 @@ def build_speed_levels(auto_jobs: int, cpus: int) -> list[tuple[str, str, int]]:
 
 
 def read_settings() -> tuple[int, str, int | None]:
-    from build_from_iso import MAX_JOBS
+    from build_from_iso import MAX_JOBS, STATE_FILE
 
     try:
         data = json.loads(SETTINGS.read_text(encoding="utf-8"))
@@ -141,6 +161,13 @@ def read_settings() -> tuple[int, str, int | None]:
         return DEFAULT_RESOLUTION_SCALE, "", None
     scale, iso = data.get("resolution_scale"), data.get("resume_iso")
     jobs = data.get("build_jobs")
+    if isinstance(iso, str) and iso:
+        try:
+            expected = read_build_id(ROOT)
+            if expected is not None:
+                require_build_id(json.loads((TEMPLATE.parent / STATE_FILE).read_bytes()), expected)
+        except (OSError, ValueError):
+            iso = ""
     return (
         scale if type(scale) is int and scale in (1, 2, 3) else DEFAULT_RESOLUTION_SCALE,
         iso if isinstance(iso, str) and Path(iso).is_absolute() else "",
@@ -460,12 +487,17 @@ class Launcher:
         window.after(25, self.poll)
         self.check_if_due()
 
-    def start(self, force_launcher=False):
-        if (self.options.get("direct_play") and not force_launcher and MARKER.is_file()
-                and not GROUPED_TEST_MARKER.is_file() and not launcher_windows.shift_held()):
+    def start(self, force_launcher=False, iso: str | None = None):
+        manual = force_launcher or GROUPED_TEST_MARKER.is_file() or launcher_windows.shift_held()
+        if not manual and (iso or self.options.get("direct_play")) and MARKER.is_file() and not package_problem():
             self.play()
-        else:
-            self.window.deiconify()
+            return
+        self.window.deiconify()
+        if iso and not manual and not self.path_problem and (pending_update() or not package_problem()):
+            # A transient dialog inherits a hidden parent if opened during the first idle pass.
+            if not self.window.winfo_viewable():
+                self.window.wait_visibility()
+            self.window.after_idle(self.setup_iso, iso)
 
     def refresh_language(self):
         self.t = Text(self.options["language"])
@@ -486,10 +518,9 @@ class Launcher:
         self.update_button = ttk.Button(self.footer, style="Link.TButton", command=self.open_update)
         self.show_update()
         note = "" if folder_writable() else self.t("readonly")
-        if not str(ROOT).isascii():
-            note = self.t("ascii_path")
-        elif len(str(ROOT)) > MAX_ROOT_LENGTH:
-            note = self.t("long_path", length=len(str(ROOT)), limit=MAX_ROOT_LENGTH)
+        length = windows_path_length(ROOT)
+        if length > MAX_ROOT_LENGTH:
+            note = self.t("long_path", length=length, limit=MAX_ROOT_LENGTH)
         self.path_problem = note if not MARKER.is_file() else ""
         self.home(note)
 
@@ -574,7 +605,7 @@ class Launcher:
         language = choices("language", [("auto", self.t("automatic")), ("en", "English"), ("de", "Deutsch")])
         ttk.Label(panel, text=self.t("slot"), style="Hint.TLabel").pack(anchor="w", pady=(0, 5))
         picker = launcher_input.DevicePicker(panel, self.t, self.options, self.scan_controllers)
-        if MARKER.is_file():
+        if MARKER.is_file() and not package_problem():
             picker.refresh()
         else:
             picker.populate({}, "after_setup")
@@ -672,11 +703,15 @@ class Launcher:
     def home(self, note: str = "") -> None:
         self.mode = "play" if self.in_game else "home"
         self.clear()
-        ready = self.in_game or MARKER.is_file()
+        updating = not self.in_game and pending_update()
+        ready = self.in_game or (MARKER.is_file() and not updating)
         wrap = round(607 * self.unit)
-        if self.path_problem:
+        problem = self.path_problem
+        if not self.in_game and not updating and package_problem():
+            problem = self.t("package_mismatch")
+        if problem:
             ttk.Label(self.body, text=self.t("folder"), style="Title.TLabel").pack(anchor="w")
-            ttk.Label(self.body, text=self.path_problem, wraplength=wrap).pack(anchor="w", pady=14)
+            ttk.Label(self.body, text=problem, wraplength=wrap).pack(anchor="w", pady=14)
             ttk.Button(self.body, text=self.t("close"), command=self.close).pack(anchor="w")
             return
 
@@ -720,8 +755,9 @@ class Launcher:
             resume = bool(self.resume_iso)
             ttk.Label(self.body, text=self.t("continue_setup") if resume else self.t("setup"),
                       style="Title.TLabel").pack(anchor="w")
-            description = (self.t("resume_text")
-                           if resume else self.t("iso_hint"))
+            description = self.t("resume_text" if resume else "iso_hint")
+            if updating:
+                description += "\n\n" + self.t("update_save")
             ttk.Label(self.body, text=description, wraplength=wrap).pack(anchor="w", pady=(4, 14))
             info = ttk.Frame(self.body, style="Panel.TFrame", padding=(16, 12))
             info.pack(fill="x")
@@ -792,8 +828,10 @@ class Launcher:
             parent=self.window, title=self.t("choose"),
             filetypes=[(self.t("iso_files"), "*.iso")],
         )
-        if not iso:
-            return
+        if iso:
+            self.setup_iso(iso)
+
+    def setup_iso(self, iso: str) -> None:
         resume = False
         if self.resume_iso and os.path.normcase(os.path.normpath(iso)) == (
             os.path.normcase(os.path.normpath(self.resume_iso))
@@ -894,9 +932,7 @@ class Launcher:
         self.worker("prüfung", self.check_tools, iso)
 
     def check_tools(self, iso: str) -> tuple[bool, list[str]]:
-        from build_from_iso import BuildError, PATH_MESSAGE, check_iso, unsupported_path
-        if unsupported_path(ROOT):
-            raise ValueError(self.t("ascii_path") if self.t.english else PATH_MESSAGE.format(path=ROOT))
+        from build_from_iso import BuildError, check_iso
         path = Path(iso)
         if not path.is_absolute() or iso.startswith(("\\\\", "//")):
             raise ValueError(self.t("local"))
@@ -915,7 +951,35 @@ class Launcher:
         from toolchain import check
         result = check(require_git=True)
         self.vs_install = result.install_path
+        if result.ok:
+            self.check_environment()
         return result.ok, result.missing
+
+    def check_environment(self) -> None:
+        from build_from_iso import BuildError, VsDevCmdError, developer_environment
+
+        def run(command, **kwargs):
+            return subprocess.run(command, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                                  **kwargs)
+
+        try:
+            developer_environment(run)
+        except (BuildError, subprocess.TimeoutExpired, OSError) as exc:
+            if isinstance(exc, VsDevCmdError):
+                message = exc.english if self.t.english else str(exc)
+            elif isinstance(exc, subprocess.TimeoutExpired):
+                message = ("Visual Studio check timed out after 60 seconds." if self.t.english else
+                           "Die Visual-Studio-Prüfung hat nach 60 Sekunden nicht geantwortet.")
+            elif isinstance(exc, BuildError):
+                message = str(exc)
+            else:
+                message = f"Visual Studio (OS error {exc.errno})"
+            try:
+                with BUILD_LOG.open("a", encoding="utf-8") as log:
+                    log.write(f"\n--- Visual Studio ---\n{message}\n")
+            except OSError:
+                pass  # Keep the original setup error visible even on a read-only drive.
+            raise BuildError(message) from None
 
     def checked(self, result: tuple[bool, list[str]]) -> None:
         ok, missing = result
@@ -1116,11 +1180,12 @@ class Launcher:
             self.bar["value"] = 100
             self.heading.set(self.t("preparing"))
             self.detail.set(self.t("almost"))
-            # Ist das Spiel schon eingerichtet (etwa nach einem fortgesetzten Bau), nur prüfen:
-            # setup_preview.py lehnt eine zweite ISO für denselben Spielordner ab.
-            args = self.game_args() + (["--prepare-only"] if MARKER.is_file() else [
-                "--runtime-root", str(TEMPLATE), "--iso", self.iso, "--prepare-only",
-            ])
+            updating = pending_update()
+            args = self.game_args() + ["--prepare-only"]
+            if updating or not MARKER.is_file():
+                args += ["--runtime-root", str(TEMPLATE), "--iso", self.iso]
+            if updating:
+                args.append("--upgrade")
             self.worker("einrichtung", self.logged_process, ROOT / "tools" / "setup_preview.py",
                         args, True)
 
@@ -1142,6 +1207,9 @@ class Launcher:
         return ["--root", str(GAME), "--resolution-scale", str(self.scale)]
 
     def play(self) -> None:
+        if package_problem():
+            self.home()
+            return
         self.in_game = True
         self.mode = "play"
         self.window.withdraw()
@@ -1359,8 +1427,12 @@ class Launcher:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--launcher", action="store_true")
+    parser.add_argument("--iso")
+    args = parser.parse_args()
     launcher_windows.prepare_process()
     root = tk.Tk()
     root.withdraw()
-    Launcher(root).start(force_launcher="--launcher" in sys.argv[1:])
+    Launcher(root).start(force_launcher=args.launcher, iso=args.iso)
     root.mainloop()

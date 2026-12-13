@@ -1,0 +1,106 @@
+--- a/ps2xRuntime/src/lib/ps2_iop_host.cpp
++++ b/ps2xRuntime/src/lib/ps2_iop_host.cpp
+@@ -364,22 +364,32 @@
+                                             receive.size);
+ }
+ 
++namespace
++{
++    // Host paths cross the IopHost string interface in UTF-8.
++    std::string hostPathUtf8(const std::filesystem::path &path)
++    {
++        const auto text = path.u8string();
++        return {reinterpret_cast<const char *>(text.data()), text.size()};
++    }
++}
++
+ std::string PS2IopHostAdapter::hostPath(ps2x::iop::HostPathKind kind) const
+ {
+     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+     switch (kind)
+     {
+     case ps2x::iop::HostPathKind::CdRoot:
+-        return paths.cdRoot.string();
++        return hostPathUtf8(paths.cdRoot);
+     case ps2x::iop::HostPathKind::CdImage:
+-        return paths.cdImage.string();
++        return hostPathUtf8(paths.cdImage);
+     case ps2x::iop::HostPathKind::HostRoot:
+-        return paths.hostRoot.string();
++        return hostPathUtf8(paths.hostRoot);
+     case ps2x::iop::HostPathKind::MemoryCardRoot:
+-        return paths.mcRoot.string();
++        return hostPathUtf8(paths.mcRoot);
+     case ps2x::iop::HostPathKind::ElfDirectory:
+     default:
+-        return paths.elfDirectory.string();
++        return hostPathUtf8(paths.elfDirectory);
+     }
+ }
+ 
+@@ -390,7 +400,7 @@
+     std::filesystem::path hostPath;
+     if (!m_runtime.vfs().resolveHostPath(path, mounts, hostPath))
+         return {};
+-    return hostPath.string();
++    return hostPathUtf8(hostPath);
+ }
+ 
+ uint64_t PS2IopHostAdapter::openHostFile(std::string_view path)
+@@ -400,11 +410,19 @@
+         return 0u;
+     }
+ 
+-    const std::filesystem::path hostPath{std::string(path)};
++    std::filesystem::path hostPath;
++    try
++    {
++        hostPath = std::filesystem::u8path(path);
++    }
++    catch (const std::filesystem::filesystem_error &)
++    {
++        return 0u;
++    }
+ #if defined(_WIN32)
+     std::FILE *stream = ::_wfopen(hostPath.c_str(), L"rb");
+ #else
+-    std::FILE *stream = std::fopen(hostPath.string().c_str(), "rb");
++    std::FILE *stream = std::fopen(hostPath.c_str(), "rb");
+ #endif
+     if (!stream)
+     {
+--- a/ps2xRuntime/src/lib/ps2_vfs.cpp
++++ b/ps2xRuntime/src/lib/ps2_vfs.cpp
+@@ -144,6 +144,16 @@
+             return "r+b";
+         }
+         return "rb";
++    }
++
++    FILE *openHostStream(const std::filesystem::path &path, const char *mode)
++    {
++#if defined(_WIN32)
++        const std::wstring wideMode(mode, mode + std::strlen(mode));
++        return ::_wfopen(path.c_str(), wideMode.c_str());
++#else
++        return std::fopen(path.c_str(), mode);
++#endif
+     }
+ 
+     bool safeRelativePath(std::string_view suffix, std::filesystem::path &relative)
+@@ -286,13 +296,13 @@
+             return -1;
+         }
+ 
+-        FILE *stream = std::fopen(hostPath.string().c_str(), hostMode(flags));
++        FILE *stream = openHostStream(hostPath, hostMode(flags));
+         const uint32_t access = flags & PS2_FIO_O_RDWR;
+         if (!stream && !exists && (flags & PS2_FIO_O_CREAT) != 0u &&
+             access == PS2_FIO_O_RDWR &&
+             (flags & (PS2_FIO_O_TRUNC | PS2_FIO_O_APPEND)) == 0u)
+         {
+-            stream = std::fopen(hostPath.string().c_str(), "w+b");
++            stream = openHostStream(hostPath, "w+b");
+         }
+         if (!stream)
+             return -1;

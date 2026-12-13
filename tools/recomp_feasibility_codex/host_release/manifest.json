@@ -1,0 +1,694 @@
+{
+  "upstream_commit": "2c5fbb9389e11dd95693385969490c9e8e6f57b4",
+  "base_files": 296,
+  "claude2_layers": [
+    {
+      "path": "base/host_runtime_dccdfb7d_part1.patch",
+      "bytes": 2229771,
+      "sha256": "03ebcec5cb36ba797611b23d9ccc3b5dc4a72874da46f1535e5b206419c437b4"
+    },
+    {
+      "path": "base/host_runtime_dccdfb7d_part2.patch",
+      "bytes": 2307608,
+      "sha256": "323acb375bd62a57519351ce993a4c7b201adcd58fa377badb26092453be8bad"
+    }
+  ],
+  "host_patches": [
+    {
+      "path": "patches/01-window-settings-hd.patch",
+      "bytes": 18044,
+      "sha256": "e3dd8e8c590144914cb5fffd286821ff680b59b6b705de7e3c0b78ab9958a975"
+    },
+    {
+      "path": "patches/02-settings-keys-pal-aspect.patch",
+      "bytes": 13110,
+      "sha256": "b41781df459805733da58c7be0ab7351d72454aa901ad82f5b0abba32a484e51"
+    },
+    {
+      "path": "patches/03-glfw-pad.patch",
+      "bytes": 6308,
+      "sha256": "89522aa5605a02440f530db3a9aeaca729ea4ef341716bbeada46591471bd52b"
+    },
+    {
+      "path": "patches/04-film-and-audio-pacing.patch",
+      "bytes": 11236,
+      "sha256": "9054d51c13ea71b6336fe5e1451ef6e7705a729cbe51f260c66778b6ec99c344"
+    },
+    {
+      "path": "patches/05-microvu-dll-path.patch",
+      "bytes": 15869,
+      "sha256": "29324b4982052b1471f79e105c93a7c0bcdb159c7346fa4fde0173df0c50d60a"
+    },
+    {
+      "path": "patches/09-gs-queue-depth1024.patch",
+      "bytes": 674,
+      "sha256": "e741e8fc4b72c015ffda2195f92ceb0ba4bbb953a6f49d2157574ae65b6a1dd1"
+    },
+    {
+      "path": "patches/10-live-pad-capture.patch",
+      "bytes": 7271,
+      "sha256": "a18c636ac0641cadec98b78c8fe461d833d68bb021767c14ef96f0214446bcb4"
+    },
+    {
+      "path": "patches/11-d1-split-image-psmt8.patch",
+      "bytes": 3096,
+      "sha256": "e757bc4b8b7a2f7f55c893a525a6246cdde033af2bbe7a7bc0c740f2a4768b63"
+    }
+  ],
+  "preimages": {
+    "ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp": {
+      "bytes": 267667,
+      "sha256": "c4012b3ff95e3990377aae4854c9d11101e4007f695babafa6f0597e4ce9cbed"
+    },
+    "ae3_objects/EeScheduler/d00/worker_overlap2/EeScheduler.cpp": {
+      "bytes": 155903,
+      "sha256": "cd21cdb0fdfab3f391111281e641d752e3385e8775610d0289748946444b7e0b"
+    },
+    "ae3_objects/ps2_memory/d00/naz_flusha_codex1/ps2_memory.cpp": {
+      "bytes": 154118,
+      "sha256": "2fb3ff1b0499f4bb547cbfe3b8b9ea0b273de892cc427a6a44ea7751cf50d900"
+    },
+    "ae3_objects/ps2_memory/d00/naz_flusha_codex1/d1_batch_shape_flusha.h": {
+      "bytes": 10161,
+      "sha256": "1d67518151c50b22f196029a48c48ac40c758d3ff2dda167e26dc998d5f9493e"
+    },
+    "ps2xRuntime/src/lib/ps2_spu2_pcm_output.h": {
+      "bytes": 8815,
+      "sha256": "0db2aa0e55711701dac23056d41a70c9430a425e546de3c605a7313f1c26ac3b"
+    },
+    "ps2xRuntime/src/lib/ps2_iop_host.cpp": {
+      "bytes": 24950,
+      "sha256": "57f132114da1e1124ea88f6c62bd7fd65ddbedd4c3d23f45b766ecb5c4e2cb53"
+    },
+    "ps2xRuntime/src/lib/ps2_pad.cpp": {
+      "bytes": 4069,
+      "sha256": "c259b11d33928c6b35b81345c2b75791a6e32b2e9deb081a3463da46c0a9bc77"
+    },
+    "ae3_objects/gs_worker_backend/d04/worker/gs_worker_backend.cpp": {
+      "bytes": 37730,
+      "sha256": "3a0b58cb6bb12d901eff86c958fc2c7d0a7f2202aa8aa32ff7fd4d8d0ef66751"
+    },
+    "ae3_objects/ps2_runtime/d08/ps2_sio2_host.h": {
+      "bytes": 18403,
+      "sha256": "880466ecfcf5829eb44eabfba123b8a7e1231b20375f837a45f44e493e749d4f"
+    }
+  },
+  "postimages": {
+    "ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp": {
+      "bytes": 277797,
+      "sha256": "69557f716c7778cd9a3172f915f10a7fcaf646797015652756106b461c383ad2"
+    },
+    "ae3_objects/EeScheduler/d00/worker_overlap2/EeScheduler.cpp": {
+      "bytes": 157518,
+      "sha256": "67b521908c78698ce9166267433b42c4dc044554a36c4756fb18e1d890a446d4"
+    },
+    "ae3_objects/ps2_memory/d00/naz_flusha_codex1/ps2_memory.cpp": {
+      "bytes": 156381,
+      "sha256": "15c13c7871c83d6f6b057229bedd734cbf1a3039e5e8a8f1a8de516f8e3cfc9f"
+    },
+    "ae3_objects/ps2_memory/d00/naz_flusha_codex1/d1_batch_shape_flusha.h": {
+      "bytes": 12884,
+      "sha256": "529b55dc04e085c907250aa9bdca718b159c9182988930d21adc60bc23b73294"
+    },
+    "ps2xRuntime/src/lib/ps2_spu2_pcm_output.h": {
+      "bytes": 9064,
+      "sha256": "9c036cb7be13ec39d294f0db6b3eae13a9b3c37a5b21046aa856339c66ef7b36"
+    },
+    "ps2xRuntime/src/lib/ps2_iop_host.cpp": {
+      "bytes": 24950,
+      "sha256": "57f132114da1e1124ea88f6c62bd7fd65ddbedd4c3d23f45b766ecb5c4e2cb53"
+    },
+    "ps2xRuntime/src/lib/ps2_pad.cpp": {
+      "bytes": 4343,
+      "sha256": "83af5452b16bc8c98905498801c31a3adf7b7bc0a91817f0cacf95f24d7e2ee2"
+    },
+    "ps2xRuntime/src/lib/host_field_pause.h": {
+      "bytes": 3742,
+      "sha256": "35a8c41fbdae56e0c4c1f35d562e9876a28217fdcf19265231ad18919f4e8540"
+    },
+    "ps2xRuntime/src/lib/host_frame_aspect.h": {
+      "bytes": 1955,
+      "sha256": "a86d3f3a4b56f33129b92ee45f838e342d1c9c850044d543ffcb157079d7e9bf"
+    },
+    "ps2xRuntime/src/lib/host_glfw_pad_probe.h": {
+      "bytes": 2069,
+      "sha256": "4285c9222525138382508445013451fa1a465fb56e6002ef3b488526521e0fe9"
+    },
+    "ae3_objects/gs_worker_backend/d04/worker/gs_worker_backend.cpp": {
+      "bytes": 38012,
+      "sha256": "0d78dd97d396dd412195d48cccd522546881221e86adeeff4c1b5d390f26d8f0",
+      "historical_reference_optional": true
+    },
+    "ae3_objects/ps2_runtime/d08/ps2_sio2_host.h": {
+      "bytes": 20514,
+      "sha256": "ef90629e66ba749d9f8965b1cd52bae627f63463392ae14546977655328589f1",
+      "historical_reference_optional": true
+    }
+  },
+  "normalized_includes": [
+    {
+      "portable": "#include \"../../d11/ps2_vu1_gif_owner.cpp\"",
+      "dependency": {
+        "bytes": 7692,
+        "sha256": "a8998cc7e91f3a737b4120ed4a5f22de0517ff1536f8e1df80a528acf08756d2"
+      }
+    },
+    {
+      "portable": "#include \"../../d02/d1_mscal_binding.h\"",
+      "dependency": {
+        "bytes": 3115,
+        "sha256": "7d556229cc7d35ac943373ccdb2ade74b3d58f829b652c442b086c437fb20b22"
+      }
+    },
+    {
+      "portable": "#include \"../../d12/vu1_dirty_write_mask.h\"",
+      "dependency": {
+        "bytes": 1792,
+        "sha256": "785efd034584fb4a99e68f6d9ed9bea746bf9d5766b3cfc450fcf1e2a66e585f"
+      }
+    }
+  ],
+  "recipe_additions": {
+    "ps2_runtime": [
+      "/I${TREE}/ps2xRuntime/src/lib",
+      "/DAE3_HOST_GLFW_PAD_PROBE=1"
+    ],
+    "EeScheduler": [
+      "/I${TREE}/ps2xRuntime/src/lib"
+    ],
+    "ps2_pad": [
+      "/DAE3_HOST_GLFW_PAD_PROBE=1"
+    ]
+  },
+  "base_files_sha256": "b42c73f537d5762d87d61841084291105dd13395b51ec1e072bb319eabf7ae00",
+  "compiler_recipe": {
+    "path": "base/part2_recipe.json",
+    "bytes": 124533,
+    "sha256": "4bb3847f34c5c07801ec00f5444f8d9555fdb5da8c49f6a87b972bdc45ee4dfb"
+  },
+  "gs_dependency": {
+    "standalone_module_preimage": "2cde0d3568772318031edd15ad3b8f17705ce407f3fadda03fd05200b0a3c320",
+    "standalone_gsstate_preimage": "2ce4225932b63e3fd938dfe734e07a57b82a99c2d55edc62c0600e85ca8b5b39",
+    "pipeline_preimage": "43dd4bf3ede55393b1af0245bf7aecda3952b314bf69310e15e030fcdfb8cd21",
+    "render_resolution_git_path": "tools/recomp_feasibility_codex/gs_pipelined_presentation_codex/render_resolution.patch"
+  },
+  "dll_path_sources": {
+    "ae3_objects/ps2_vu1_core/d07/include/ae3_microvu_api.h": {
+      "bytes": 7923,
+      "sha256": "9181acb1bd247590314bb06dd7523373d98ea6bfec74541bf958118592e49bfc"
+    },
+    "ae3_objects/ps2_vu1_core/d07/include/ae3_microvu_config.h": {
+      "bytes": 548,
+      "sha256": "dc580a090e8c0bf345f0ff2aedabf3bc607789b4cbaaa4c4781b9c37213ee1bc"
+    },
+    "ae3_objects/ps2_vu1_core/d07/include/ae3_module_path.h": {
+      "bytes": 3361,
+      "sha256": "2890fe15b8cbf05f07e0018373edd8ecaf4891812dc37f99378d36de13d2b0f0"
+    },
+    "ae3_objects/ps2_vu1_core/d07/include/mul_secondary.inc": {
+      "bytes": 2825,
+      "sha256": "4a602405624258cffb59f31e166e340fe1639a18794746ec4fad1ee228ebdfe9"
+    },
+    "ae3_objects/ps2_vu1_core/d07/include/ps2_vu1_microvu_shadow.inc": {
+      "bytes": 24287,
+      "sha256": "f0a0edaec819f11fad02ca33a7d15cb1b96ebe1e9d2d02ae8e61af22b1c2fdad"
+    },
+    "ae3_objects/ps2_vu1_core/d07/include/ps2_vu1_path1_arena.h": {
+      "bytes": 4677,
+      "sha256": "75ddfcbcd47df2d95fff6a2d0a6448498dc1a319e956e7dcee13602148ff2b8d"
+    },
+    "ps2xRuntime/src/lib/vu/ae3_microvu_api.h": {
+      "bytes": 6129,
+      "sha256": "66ad05b9bdd2c0376ebbe881bb932261b7934b8d7eca51aa29c43e15eee5d0ad"
+    },
+    "ps2xRuntime/src/lib/vu/ae3_microvu_config.h": {
+      "bytes": 889,
+      "sha256": "997ce1764c1fbe14ee1adfbbdc152b4c9ed466018a0acae702eb53ddb9b8337d"
+    },
+    "ps2xRuntime/src/lib/vu/ae3_module_path.h": {
+      "bytes": 3361,
+      "sha256": "2890fe15b8cbf05f07e0018373edd8ecaf4891812dc37f99378d36de13d2b0f0"
+    }
+  },
+  "mapped_controller_patch": {
+    "path": "patches/06-mapped-controller.patch",
+    "bytes": 11438,
+    "sha256": "3fe94a2a560d5da9ae607ee24bc63355bfd2c67bd8ee26eaef6902c65a2254b6"
+  },
+  "mapped_controller_sources": {
+    "ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp": {
+      "bytes": 279177,
+      "sha256": "3081b38d5360ae066b8a19862c99b2e97298b69ac07e418df98b9ecf9ff4d670"
+    },
+    "ps2xRuntime/src/lib/ps2_pad.cpp": {
+      "bytes": 4343,
+      "sha256": "83af5452b16bc8c98905498801c31a3adf7b7bc0a91817f0cacf95f24d7e2ee2"
+    },
+    "ps2xRuntime/src/lib/host_glfw_pad_probe.h": {
+      "bytes": 5406,
+      "sha256": "59b2bbc2163cc948283c72004e795e573737b845fe71d75fb9207615ed3f8974"
+    }
+  },
+  "without_static_vu1_patch": {
+    "path": "patches/07-optional-vu1-standblocks.patch",
+    "bytes": 487,
+    "sha256": "d2d3a1c5dcd4e995792cf7fc6ba1aed868f50003b93a709ef7be350fba1d412f"
+  },
+  "without_static_vu1_sources": {
+    "ae3_objects/ps2_vu1_core/d07/ps2_vu1_core.cpp": {
+      "bytes": 138924,
+      "sha256": "fd22c5268482a388afd0ee605df30159d324d8be9b65f1e5ec709711604b6dcf"
+    }
+  },
+  "without_static_vu1_definition": "PS2X_DISABLE_VU1_STATIC_AOT=1",
+  "form13_clean_entry": {
+    "source": "ae3_objects/ps2_vu1_core/d07/ps2_vu1_core.cpp",
+    "patch": {
+      "path": "../vu0_form13_aot/runtime_form13_clean_entry.patch",
+      "bytes": 3946,
+      "sha256": "36efaa3c47cbb78d3a2f2200d51eebaf71ee7e361d5c4e758a7b575874e47d79"
+    },
+    "after": {
+      "bytes": 139630,
+      "sha256": "de963c69032b368005c873b4aecdd892a2bf9a2f191d99d541657cb9480a8d47"
+    },
+    "include_sha256": "3d38bde492f035cbf493e95cef882077a6ef6bf435fed0601be3595251d3afde"
+  },
+  "form13_source_base": {
+    "patch": "base/host_runtime_dccdfb7d_part2.patch",
+    "bytes": 2294090,
+    "sha256": "3299658092940eb2050758cceae542a55328c86f6c6d96cc30d57d6799df7ed4",
+    "regenerate": "ae3_objects/form13_simd/d01/form13_normal_only.cpp"
+  },
+  "scratchpad_direct": {
+    "source": "ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp",
+    "patch": {
+      "path": "patches/12-scratchpad-direct.patch",
+      "bytes": 2367,
+      "sha256": "cc5ed4647ebdbf9ec28bc711669e7248f27898ce8caf9479ea2372499f40f9fa"
+    },
+    "default": {
+      "before": {
+        "bytes": 277797,
+        "sha256": "69557f716c7778cd9a3172f915f10a7fcaf646797015652756106b461c383ad2"
+      },
+      "after": {
+        "bytes": 279047,
+        "sha256": "d5f9219eb447cd844f027ede62ba1f9d30aa0e45acab37826e6ba65ce4b8b040"
+      }
+    },
+    "mapped": {
+      "before": {
+        "bytes": 279177,
+        "sha256": "3081b38d5360ae066b8a19862c99b2e97298b69ac07e418df98b9ecf9ff4d670"
+      },
+      "after": {
+        "bytes": 280427,
+        "sha256": "260454b72a0c5ea311dc5052b622e3efba692d95ee8c1d9527a67dadaf785f90"
+      }
+    }
+  },
+  "form13_direct_entry": {
+    "patch": {
+      "path": "patches/14-form13-direct-entry.patch",
+      "bytes": 5977,
+      "sha256": "44020c9fe887d5af7fb6531524f701d0dc1cba4ee4f1ec913e878155ab2cbe75"
+    },
+    "after": {
+      "bytes": 285825,
+      "sha256": "45d3f2074b5bc89c7dd4e14b46684acac608790f6409166fce8b2ac70ca369b9"
+    }
+  },
+  "menu_cpu_bundle": {
+    "patch": {
+      "path": "patches/15-menu-cpu-bundle.patch",
+      "bytes": 2759,
+      "sha256": "4c07cfb42390c9b03bbf2978e9cfcbf7a02e173c1a2bae6b9a5f88ca5d7cf6bb"
+    },
+    "after": {
+      "bytes": 287056,
+      "sha256": "e0b60a7cab45eb239e9271ae13fe9f0e755c35952c87a9261ad8888eee591c0f"
+    }
+  },
+  "form13_clean_guard": {
+    "patch": {
+      "path": "patches/18-form13-clean-guard.patch",
+      "bytes": 2811,
+      "sha256": "6fd572f27c4cfe1936d2297a9b994f3ed4469f0a0619b1b64de1cd21035fde4b"
+    },
+    "after": {
+      "bytes": 288078,
+      "sha256": "3a1b5cc811e44665e7dddc831e0a84d3c1be4f52ef1fd3f9b94314fb894f6973"
+    }
+  },
+  "controller_slot": {
+    "patch": {
+      "path": "patches/19-controller-slot.patch",
+      "bytes": 1630,
+      "sha256": "2f92852784b640dd2f25f9fa2df7c1049dfa62979dd6f8bde09af432f2e65438"
+    },
+    "after": {
+      "bytes": 288554,
+      "sha256": "19b222e127b273f76364e2c33460e7d88d0accd0036466e962e98247f7c0c769"
+    }
+  },
+  "input_bindings": {
+    "patch": {
+      "path": "patches/20-host-input-bindings.patch",
+      "bytes": 9672,
+      "sha256": "e8283e28f766c8c6cd0c195c57b9c5227f6fdbc446c6617b0d69f452581acc1b"
+    },
+    "after": {
+      "ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp": {
+        "bytes": 289187,
+        "sha256": "f1cdfb1f02543c72ad70f6c3caa22637262c8e153af955d3cecde5707401c18c"
+      },
+      "ps2xRuntime/src/lib/ps2_pad.cpp": {
+        "bytes": 7908,
+        "sha256": "28b3e2d7c44754e75108b4b1466b30f46bb26bdb53ab3cee7302acf1cf4dff51"
+      },
+      "ps2xRuntime/src/lib/host_glfw_pad_probe.h": {
+        "bytes": 7298,
+        "sha256": "35b2af234856585693788b1b5f88e1485d60b74a9224349f0b7f8c5c3af818cc"
+      }
+    }
+  },
+  "launcher_pause": {
+    "source": "ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp",
+    "patch": {
+      "path": "patches/21-host-pause-launcher.patch",
+      "bytes": 7825,
+      "sha256": "7538350102a036528fd2f9a3ebb457be756dbc88381094132592633815a900f4"
+    },
+    "after": {
+      "bytes": 292767,
+      "sha256": "42d914bc9e53cf82c11494bc70b3c09dbd92db84b9c41b3ad5f8c47bb88aacb1"
+    }
+  },
+  "live_input": {
+    "source": "ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp",
+    "patch": {
+      "path": "patches/22-live-input-bindings.patch",
+      "bytes": 4249,
+      "sha256": "8426a94e3e9d76e25c84d07f58d7014beb3548b64c26c68689cf465997760713"
+    },
+    "after": {
+      "bytes": 295249,
+      "sha256": "108c55f0f2743060e9b76c948c4a9bac922ee0f6da7e6979ac854adb31e79a85"
+    }
+  },
+  "dma_root_pages": {
+    "source": "ae3_objects/ps2_memory/d00/naz_flusha_codex1/ps2_memory.cpp",
+    "patch": {
+      "path": "patches/13-dma-root-pages.patch",
+      "bytes": 4343,
+      "sha256": "4309824123adcbff186f744e0516825ff26f11580b23b51f79badb27645fdfe0"
+    },
+    "after": {
+      "bytes": 157019,
+      "sha256": "37f893b092e6d5cf9cccf6306d52aa42f63ca1f0c8a4b3a2adab5b2d100beafc"
+    }
+  },
+  "dma_return_pages": {
+    "patch": {
+      "path": "patches/16-dma-return-pages.patch",
+      "bytes": 5432,
+      "sha256": "d86c870eb2e6719c658f0047a127329ca43256ad90ffaa49248bba2c11fabfdf"
+    },
+    "after": {
+      "bytes": 156286,
+      "sha256": "99573dc715285bbea7b1f80251fdd608384c157c42f146eba2fb5a469fab7772"
+    }
+  },
+  "scheduler_current_thread": {
+    "source": "ae3_objects/EeScheduler/d00/worker_overlap2/EeScheduler.cpp",
+    "patch": {
+      "path": "patches/17-scheduler-current-thread.patch",
+      "bytes": 3207,
+      "sha256": "231919c0cfc3f4d06270c541459cfe2fce413552ce364f3183af92620af65c8e"
+    },
+    "before": {
+      "bytes": 157518,
+      "sha256": "67b521908c78698ce9166267433b42c4dc044554a36c4756fb18e1d890a446d4"
+    },
+    "after": {
+      "bytes": 159234,
+      "sha256": "5fe8968f5dffc706e6e3e04a8234e6d29529c4304cf1db97c3d84f43a8e1e3c7"
+    }
+  },
+  "raw8_host": {
+    "patch": {
+      "path": "patches/08-raw8-windows-host.patch",
+      "bytes": 13244,
+      "sha256": "16607ff244e5df2d8f841e7b551d1aa77556234d645a269da1f437a7cf8ecdd6"
+    },
+    "preimages": {
+      "ps2xRuntime/src/lib/ps2_mc_readonly.cpp": {
+        "bytes": 17473,
+        "sha256": "e351b5c3a5311e64da1f154f6fc4d6c2dac52234f787266b355becfa68db8c81"
+      },
+      "ps2xRuntime/src/lib/ps2_mc_readonly.h": {
+        "bytes": 862,
+        "sha256": "0a2a847e85ce9bc2b32a49539344f2c4ae9448cb78742ae40a559b5f3ac42ddf"
+      },
+      "ps2xRuntime/src/lib/ps2_iop_host.cpp": {
+        "bytes": 24950,
+        "sha256": "57f132114da1e1124ea88f6c62bd7fd65ddbedd4c3d23f45b766ecb5c4e2cb53"
+      },
+      "ps2xIOP/include/ps2x/iop/iop_host.h": {
+        "bytes": 4773,
+        "sha256": "59b0f076ffa432f9b7649bad556dc9ac78cacde0012b6fced6a7b5605c6cb30a"
+      },
+      "ae3_objects/ps2_runtime/d06/ps2xIOP/include/ps2x/iop/iop_host.h": {
+        "bytes": 4773,
+        "sha256": "59b0f076ffa432f9b7649bad556dc9ac78cacde0012b6fced6a7b5605c6cb30a"
+      },
+      "ae3_objects/EeScheduler/d04/ps2x/iop/iop_host.h": {
+        "bytes": 4773,
+        "sha256": "59b0f076ffa432f9b7649bad556dc9ac78cacde0012b6fced6a7b5605c6cb30a"
+      }
+    },
+    "header_projection": {
+      "source": "ps2xIOP/include/ps2x/iop/iop_host.h",
+      "targets": [
+        "ae3_objects/ps2_runtime/d06/ps2xIOP/include/ps2x/iop/iop_host.h",
+        "ae3_objects/EeScheduler/d04/ps2x/iop/iop_host.h"
+      ]
+    },
+    "sources": {
+      "ps2xRuntime/src/lib/ps2_mc_readonly.cpp": {
+        "bytes": 19289,
+        "sha256": "d5cb2438c0e892cd25d35c2412fbf9954ebc868555b8b8af4a04e3d254180d5b"
+      },
+      "ps2xRuntime/src/lib/ps2_mc_readonly.h": {
+        "bytes": 887,
+        "sha256": "419b9ec8087e44ceb3a49b340d33896bcff2af38e0263c20203fc33ba5cfd616"
+      },
+      "ps2xRuntime/src/lib/ps2_iop_host.cpp": {
+        "bytes": 25386,
+        "sha256": "71aae3279cadc8375b80561ade1e0d8436ae3ff6f3844e95f5603bc93f9781b6"
+      },
+      "ps2xIOP/include/ps2x/iop/iop_host.h": {
+        "bytes": 4794,
+        "sha256": "ec1870f36deedf82a5e8039f920a90b280480c4375912bc0b8b29e92e70e7272"
+      },
+      "ae3_objects/ps2_runtime/d06/ps2xIOP/include/ps2x/iop/iop_host.h": {
+        "bytes": 4794,
+        "sha256": "ec1870f36deedf82a5e8039f920a90b280480c4375912bc0b8b29e92e70e7272"
+      },
+      "ae3_objects/EeScheduler/d04/ps2x/iop/iop_host.h": {
+        "bytes": 4794,
+        "sha256": "ec1870f36deedf82a5e8039f920a90b280480c4375912bc0b8b29e92e70e7272"
+      }
+    }
+  },
+  "host_display": {
+    "source": "ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp",
+    "patch": {
+      "path": "patches/23-host-display.patch",
+      "bytes": 17694,
+      "sha256": "f0bf5a95ab88857c3830b2652edf7f7b5d8125c54635cf1e3dcfbdcb7e213eaa"
+    },
+    "after": {
+      "bytes": 309203,
+      "sha256": "9413655c842175d3b3ec2b706485ca72efe38b9726ba26df5556f7e486206f48"
+    }
+  },
+  "path2_local_copy": {
+    "patch": {
+      "path": "patches/24-path2-local-copy.patch",
+      "bytes": 6639,
+      "sha256": "fbc384dbd5def1798f933cb5399c59bd74f9a8fe52bd271bdc24c4c7f840da3a"
+    },
+    "before": {
+      "ae3_objects/ps2_gif_arbiter/d00/ps2_gif_arbiter.cpp": {
+        "bytes": 6420,
+        "sha256": "d39488b4815e337c1015edcde25db94406431416c71c207958179ffc32537875"
+      },
+      "ae3_objects/gs_frontend/d04/gs_frontend.cpp": {
+        "bytes": 80518,
+        "sha256": "c0066539c31f2899daa22521741be22f5b6e5f8b4fdd79fa46e54558cf660a42"
+      },
+      "ae3_objects/ps2_memory/d00/naz_flusha_codex1/ps2_memory.cpp": {
+        "bytes": 156286,
+        "sha256": "99573dc715285bbea7b1f80251fdd608384c157c42f146eba2fb5a469fab7772"
+      },
+      "ae3_objects/ps2_memory/d00/naz_flusha_codex1/d1_batch_shape_flusha.h": {
+        "bytes": 12884,
+        "sha256": "529b55dc04e085c907250aa9bdca718b159c9182988930d21adc60bc23b73294"
+      }
+    },
+    "after": {
+      "ae3_objects/ps2_gif_arbiter/d00/ps2_gif_arbiter.cpp": {
+        "bytes": 7118,
+        "sha256": "101516838a0ca7a222f330402c0285943519b2f801d738d49b925582557168e9"
+      },
+      "ae3_objects/gs_frontend/d04/gs_frontend.cpp": {
+        "bytes": 80631,
+        "sha256": "33b606fe7b57aa4195e254c57b3910f48c6f68dc2df7eb146dbd81333429413b"
+      },
+      "ae3_objects/ps2_memory/d00/naz_flusha_codex1/ps2_memory.cpp": {
+        "bytes": 156496,
+        "sha256": "d5054639420f0f2725fa2ac0821bcb353f45b7d666502172d93d4708e9bed334"
+      },
+      "ae3_objects/ps2_memory/d00/naz_flusha_codex1/d1_batch_shape_flusha.h": {
+        "bytes": 13270,
+        "sha256": "4ac36a51cbd9f520800adb34253d99828a8d4284b417a118723e977156141993"
+      }
+    }
+  },
+  "host_display_corrections": {
+    "source": "ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp",
+    "before": {
+      "bytes": 309203,
+      "sha256": "9413655c842175d3b3ec2b706485ca72efe38b9726ba26df5556f7e486206f48"
+    },
+    "after": {
+      "bytes": 310060,
+      "sha256": "c91d6ca8ad6048772193bf794e58c2393b29e1899a83472e99e9ab8a4b1f9305"
+    },
+    "patch": {
+      "path": "patches/25-host-display-corrections.patch",
+      "bytes": 1666,
+      "sha256": "1b9bd62174cd638ac839afe7d3396519fd353538cf4f1d79f79bd5e7bd58423a"
+    }
+  },
+  "release_deci2_tty": {
+    "source": "ps2xRuntime/src/lib/Kernel/Syscalls/Deci2.cpp",
+    "before": {
+      "bytes": 7527,
+      "sha256": "09baf66984728f13326944c002a6c3989e3024ac8312d22004e0d08ac43a5110"
+    },
+    "after": {
+      "bytes": 10929,
+      "sha256": "a7f68b5101cdda3ab82d7871f4f163d9e6fa405a13372b585fca5eb23cae807d"
+    },
+    "patch": {
+      "path": "patches/26-deci2-tty-release.patch",
+      "bytes": 3667,
+      "sha256": "a9f4c38e8ba135c93588f93f87e7fd65bb35321fca65da9b53a75da46c19887c"
+    }
+  },
+  "native_elf_paths": {
+    "patch": {
+      "path": "patches/27-native-elf-paths.patch",
+      "bytes": 5501,
+      "sha256": "c7671429e12d46a8bd5d06b304ddd83372faacbd078895e7e55aabbe64f87713"
+    },
+    "before": {
+      "ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp": {
+        "bytes": 310060,
+        "sha256": "c91d6ca8ad6048772193bf794e58c2393b29e1899a83472e99e9ab8a4b1f9305"
+      },
+      "ps2xRuntime/include/ps2_runtime.h": {
+        "bytes": 23931,
+        "sha256": "0f7f9d4dd549cd1d9b8fb23925566f49687ab7ffcfa6082ff735ecfca979e234"
+      },
+      "ae3_objects/EeScheduler/d05/ps2_runtime.h": {
+        "bytes": 23931,
+        "sha256": "0f7f9d4dd549cd1d9b8fb23925566f49687ab7ffcfa6082ff735ecfca979e234"
+      },
+      "ae3_objects/ps2_runtime/d06/ps2xRuntime/include/ps2_runtime.h": {
+        "bytes": 23931,
+        "sha256": "0f7f9d4dd549cd1d9b8fb23925566f49687ab7ffcfa6082ff735ecfca979e234"
+      },
+      "ae3_objects/ps2_vu1_core/d11/ps2_runtime.h": {
+        "bytes": 23931,
+        "sha256": "0f7f9d4dd549cd1d9b8fb23925566f49687ab7ffcfa6082ff735ecfca979e234"
+      }
+    },
+    "header_projection": {
+      "source": "ps2xRuntime/include/ps2_runtime.h",
+      "targets": [
+        "ae3_objects/EeScheduler/d05/ps2_runtime.h",
+        "ae3_objects/ps2_runtime/d06/ps2xRuntime/include/ps2_runtime.h",
+        "ae3_objects/ps2_vu1_core/d11/ps2_runtime.h"
+      ]
+    },
+    "after": {
+      "ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp": {
+        "bytes": 310652,
+        "sha256": "395a9ca965bcae7969fd30cd95be09eaeeecf2e72b4cee27076c6302155d08ae"
+      },
+      "ps2xRuntime/include/ps2_runtime.h": {
+        "bytes": 23992,
+        "sha256": "18ce0e6910e022b51e05c02b19f2a15c4a28138c44b3b860c088b161bf750574"
+      },
+      "ae3_objects/EeScheduler/d05/ps2_runtime.h": {
+        "bytes": 23992,
+        "sha256": "18ce0e6910e022b51e05c02b19f2a15c4a28138c44b3b860c088b161bf750574"
+      },
+      "ae3_objects/ps2_runtime/d06/ps2xRuntime/include/ps2_runtime.h": {
+        "bytes": 23992,
+        "sha256": "18ce0e6910e022b51e05c02b19f2a15c4a28138c44b3b860c088b161bf750574"
+      },
+      "ae3_objects/ps2_vu1_core/d11/ps2_runtime.h": {
+        "bytes": 23992,
+        "sha256": "18ce0e6910e022b51e05c02b19f2a15c4a28138c44b3b860c088b161bf750574"
+      }
+    }
+  },
+  "native_gs_paths": {
+    "patch": {
+      "path": "patches/28-native-gs-paths.patch",
+      "bytes": 2267,
+      "sha256": "ce0d5dbd054557d9070f347287905086ef24bdac4c5defe85b3ae96b3e1b2989"
+    },
+    "source": "ae3_objects/gs_pcsx2_backend/d02/backend/gs_pcsx2_backend.cpp",
+    "before": {
+      "bytes": 26782,
+      "sha256": "8287acb91b1867a3eb291e60f9073d69bb7ff53ef10cc698f8d01b3090544e90"
+    },
+    "after": {
+      "bytes": 27038,
+      "sha256": "b0120782b5069bd5faa965674a27ba4f637aaba81a2f1d7c459bf73247ebfea4"
+    }
+  },
+  "native_disc_paths": {
+    "patch": {
+      "path": "patches/29-native-disc-paths.patch",
+      "bytes": 3453,
+      "sha256": "146fd6de77b2d9f0c2b2b5cc01dab2d2201c58218e13ba5fdbbc48df8285cd66"
+    },
+    "before": {
+      "ps2xRuntime/src/lib/ps2_iop_host.cpp": {
+        "bytes": 25386,
+        "sha256": "71aae3279cadc8375b80561ade1e0d8436ae3ff6f3844e95f5603bc93f9781b6"
+      },
+      "ps2xRuntime/src/lib/ps2_vfs.cpp": {
+        "bytes": 15575,
+        "sha256": "f8e412b365ec12adff6f8c99ec77be3a603aeda8f0cf16f07084e155a9d12d01"
+      }
+    },
+    "after": {
+      "ps2xRuntime/src/lib/ps2_iop_host.cpp": {
+        "bytes": 25827,
+        "sha256": "2e6bca7d19ed1a02e8603712891ded8fddc8f673fde153ffa1abfbc4ce0430df"
+      },
+      "ps2xRuntime/src/lib/ps2_vfs.cpp": {
+        "bytes": 15857,
+        "sha256": "3cbfb187a711d32b70a1e77a43175d89d7eb90476c6623355a8cc19bdc324bc6"
+      }
+    }
+  }
+}

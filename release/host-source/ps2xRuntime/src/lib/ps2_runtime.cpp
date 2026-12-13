@@ -121,7 +121,7 @@ void ps2xResearchG4Observe(const void *owner, const char *event,
             const auto &host = PS2Runtime::getIoPaths().hostRoot;
             if (!host.is_absolute() || host.filename() != "host")
                 return;
-            recorder.directory = host.parent_path() / "g4_trace";
+            recorder.directory = host.parent_path() / "g4_sol2";
             if (afterLoops != 0u)
                 return; // No trace files or blob work before the requested edge.
         }
@@ -199,7 +199,7 @@ void ps2xResearchG4Observe(const void *owner, const char *event,
     catch (...)
     {
         recorder.failed.store(true, std::memory_order_relaxed);
-        std::fprintf(stderr, "[g4-trace] diagnostic disabled after output failure; no device result substituted\n");
+        std::fprintf(stderr, "[g4-sol2] diagnostic disabled after output failure; no device result substituted\n");
     }
 #else
     (void)owner; (void)event; (void)a; (void)b; (void)c; (void)d; (void)bytes; (void)size;
@@ -397,7 +397,7 @@ struct Ae3LabTicket
     Ae3LabProvider owner{};
 };
 
-namespace vu1_bbox_trace {
+namespace sol2_bbox772 {
 // Fieldwise wire representation, not a dump of C++ padding or float text.
 using StateWords = std::array<uint32_t,169>;
 inline StateWords copyState(const VU1State& s) noexcept {
@@ -448,7 +448,7 @@ inline std::optional<uint32_t> copyClassification(const uint8_t* ram,uint32_t by
     uint32_t value;std::memcpy(&value,ram+slot,4);
     return value; // Preserve even an unexpected raw word; never substitute classification 0.
 }
-} // namespace vu1_bbox_trace
+} // namespace sol2_bbox772
 
 // Requires the existing admitted Ae3LabTicket; never discovers another owner.
 bool ae3BBoxEnabled() noexcept
@@ -473,7 +473,7 @@ struct Ae3BBoxRecorder
     uint64_t boot = 0u;
     unsigned calls[3]{}, classifications = 0u;
     bool inFlight = false;
-    vu1_bbox_trace::Sample sample{};
+    sol2_bbox772::Sample sample{};
 };
 thread_local Ae3BBoxRecorder ae3BBoxRecorder;
 
@@ -481,7 +481,7 @@ void ae3BBoxHex(std::FILE *file, const uint8_t *bytes, size_t size) noexcept
 {
     for (size_t i = 0u; i < size; ++i) std::fprintf(file, "%02x", static_cast<unsigned>(bytes[i]));
 }
-void ae3BBoxWords(std::FILE *file, const vu1_bbox_trace::StateWords &words) noexcept
+void ae3BBoxWords(std::FILE *file, const sol2_bbox772::StateWords &words) noexcept
 {
     std::fputc('[', file);
     for (size_t i = 0u; i < words.size(); ++i)
@@ -524,7 +524,7 @@ struct Ae3BBoxBinding
     }
 
     void write(const char *phase, int kind, unsigned attempt,
-               const vu1_bbox_trace::Sample *sample, std::optional<uint32_t> classification = {}) const noexcept
+               const sol2_bbox772::Sample *sample, std::optional<uint32_t> classification = {}) const noexcept
     {
         std::FILE *file = nullptr;
         try
@@ -581,7 +581,7 @@ struct Ae3BBoxBinding
     {
         finished = true;
         if (!ticket || ae3BBoxRecorder.classifications >= 2u) return;
-        const auto value = vu1_bbox_trace::copyClassification(ticket->ram, PS2_RAM_SIZE, ticket->sp, restoredSp, live, returned);
+        const auto value = sol2_bbox772::copyClassification(ticket->ram, PS2_RAM_SIZE, ticket->sp, restoredSp, live, returned);
         write(value ? "classification_return" : "classification_unknown", -1, ++ae3BBoxRecorder.classifications, nullptr, value);
     }
     ~Ae3BBoxBinding() noexcept
@@ -621,14 +621,14 @@ struct Ae3BBoxMicroScope
     {
         if (!binding) return;
         auto &sample = ae3BBoxRecorder.sample;
-        vu1_bbox_trace::copyBefore(sample,sample.eePc,sample.startByte,code,data,generation,state);
+        sol2_bbox772::copyBefore(sample,sample.eePc,sample.startByte,code,data,generation,state);
     }
     void after(const VU1State &state, const R5900Context *ctx, VU1Interpreter::StopReason reason) noexcept
     {
         if (!binding) return;
         finished = true;
         auto &s = ae3BBoxRecorder;
-        vu1_bbox_trace::copyAfter(s.sample,state,*ctx,reason);
+        sol2_bbox772::copyAfter(s.sample,state,*ctx,reason);
         binding->write(s.sample.afterKnown ? "micro_return" : "micro_unknown",kind,attempt,&s.sample);
         s.inFlight = false;
     }

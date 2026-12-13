@@ -15,6 +15,8 @@ MSVC_VERSION = "14.44.35207"
 SDK_VERSION = "10.0.26100.0"
 NINJA_RELATIVE = Path("Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe")
 _VC_COMPONENT = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+# Reserve for the generated EE build paths under local/release-build.
+MAX_ROOT_LENGTH = 80
 
 
 class ToolchainError(RuntimeError):
@@ -27,6 +29,10 @@ class CheckResult:
     install_path: Path | None
     vsdevcmd: Path | None
     missing: list[str]
+
+
+def windows_path_length(root: str | Path) -> int:
+    return len(str(Path(root).resolve()).encode("utf-16-le", errors="surrogatepass")) // 2
 
 
 def _program_files_x86() -> Path:

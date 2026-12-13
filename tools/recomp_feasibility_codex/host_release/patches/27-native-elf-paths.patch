@@ -1,0 +1,151 @@
+--- a/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
++++ b/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
+@@ -2028,7 +2028,7 @@
+ 
+     thread_local DispatchHistory g_dispatchHistory;
+ 
+-    bool computeFileCrc32(const std::string &path, uint32_t &crcOut)
++    bool computeFileCrc32(const std::filesystem::path &path, uint32_t &crcOut)
+     {
+         std::ifstream file(path, std::ios::binary);
+         if (!file.is_open())
+@@ -4206,14 +4206,47 @@
+     return false;
+ }
+ 
++namespace
++{
++    std::string nativePathText(const std::filesystem::path &path)
++    {
++        const auto utf8 = path.u8string();
++        return {reinterpret_cast<const char *>(utf8.data()), utf8.size()};
++    }
++
++    void configureNativeElfPaths(const std::filesystem::path &elfPath)
++    {
++        PS2Runtime::IoPaths paths = runtimeIoPaths();
++        paths.elfPath = normalizeAbsolutePath(elfPath);
++        if (!paths.elfPath.empty())
++        {
++            paths.elfDirectory = paths.elfPath.parent_path();
++        }
++
++        if (!paths.elfDirectory.empty())
++        {
++            paths.hostRoot = paths.elfDirectory;
++            paths.cdRoot = paths.elfDirectory;
++            paths.mcRoot = paths.elfDirectory / "mc0";
++        }
++
++        PS2Runtime::setIoPaths(paths);
++    }
++}
++
+ bool PS2Runtime::loadELF(const std::string &elfPath)
+ {
+-    configureIoPathsFromElf(elfPath);
++    return loadElfPath(std::filesystem::path(elfPath));
++}
++
++bool PS2Runtime::loadElfPath(const std::filesystem::path &elfPath)
++{
++    configureNativeElfPaths(elfPath);
+ 
+     std::ifstream file(elfPath, std::ios::binary);
+     if (!file)
+     {
+-        std::cerr << "Failed to open ELF file: " << elfPath << std::endl;
++        std::cerr << "Failed to open ELF file: " << nativePathText(elfPath) << std::endl;
+         return false;
+     }
+ 
+@@ -4221,7 +4254,7 @@
+     const std::streamoff fileSize = file.tellg();
+     if (fileSize < static_cast<std::streamoff>(sizeof(ElfHeader)))
+     {
+-        std::cerr << "ELF file is too small: " << elfPath << std::endl;
++        std::cerr << "ELF file is too small: " << nativePathText(elfPath) << std::endl;
+         return false;
+     }
+     file.seekg(0, std::ios::beg);
+@@ -4229,7 +4262,7 @@
+     ElfHeader header{};
+     if (!file.read(reinterpret_cast<char *>(&header), sizeof(header)))
+     {
+-        std::cerr << "Failed to read ELF header from: " << elfPath << std::endl;
++        std::cerr << "Failed to read ELF header from: " << nativePathText(elfPath) << std::endl;
+         return false;
+     }
+ 
+@@ -4426,7 +4459,7 @@
+     }
+ 
+     LoadedModule module;
+-    module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
++    module.name = nativePathText(elfPath.filename());
+     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+     module.active = true;
+@@ -4437,7 +4470,7 @@
+     const bool elfCrc32Valid = computeFileCrc32(elfPath, elfCrc32);
+     if (!elfCrc32Valid)
+     {
+-        std::cerr << "[ps2xIOP] failed to compute ELF CRC32 for '" << elfPath << "'" << std::endl;
++        std::cerr << "[ps2xIOP] failed to compute ELF CRC32 for '" << nativePathText(elfPath) << "'" << std::endl;
+     }
+     ps2x::iop::GameIdentity identity;
+     identity.elfName = module.name;
+@@ -4453,7 +4486,7 @@
+     m_iopSubsystem->reset();
+ 
+     ps2_game_overrides::applyMatching(*this,
+-                                      elfPath,
++                                      module.name,
+                                       m_cpuContext.pc,
+                                       elfCrc32,
+                                       elfCrc32Valid);
+@@ -4508,23 +4541,8 @@
+ 
+ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+ {
+-    IoPaths paths = runtimeIoPaths();
+-    paths.elfPath = normalizeAbsolutePath(std::filesystem::path(elfPath));
+-    if (!paths.elfPath.empty())
+-    {
+-        paths.elfDirectory = paths.elfPath.parent_path();
+-    }
+-
+-    if (!paths.elfDirectory.empty())
+-    {
+-        paths.hostRoot = paths.elfDirectory;
+-        paths.cdRoot = paths.elfDirectory;
+-        paths.mcRoot = paths.elfDirectory / "mc0";
+-    }
+-
+-    setIoPaths(paths);
+-}
+-
++    configureNativeElfPaths(std::filesystem::path(elfPath));
++}
+ namespace
+ {
+     bool generatedFunctionTableSlot(uint32_t address, uint32_t &slot)
+@@ -6332,7 +6350,7 @@
+     uint32_t elfCrc32 = 0u;
+     const auto &elfPath = getIoPaths().elfPath;
+     const bool followGuestAspect = ps2x::timing::kGuestPal50Hz && elfPath.filename() == "SCES_536.42" &&
+-                                 computeFileCrc32(elfPath.string(), elfCrc32) && elfCrc32 == AE3_PAL_ELF_CRC32;
++                                 computeFileCrc32(elfPath, elfCrc32) && elfCrc32 == AE3_PAL_ELF_CRC32;
+     ae3::host::FrameAspectHistory frameAspectHistory;
+     ae3::presentation::FrameGenerator generator;
+     ae3::host::FieldPause fieldPause;
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -301,6 +301,7 @@
+     void writeVuFbrst(R5900Context &context, uint32_t value);
+     void syncVu1Status(R5900Context &context) const;
+     bool loadELF(const std::string &elfPath);
++    bool loadElfPath(const std::filesystem::path &elfPath);
+     void run();
+     // True only after a complete, closed explicit tempo-stop session.
+     bool researchTempoSessionCompleted() const noexcept;

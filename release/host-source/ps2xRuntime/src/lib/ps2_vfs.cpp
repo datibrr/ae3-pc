@@ -146,6 +146,16 @@ namespace
         return "rb";
     }
 
+    FILE *openHostStream(const std::filesystem::path &path, const char *mode)
+    {
+#if defined(_WIN32)
+        const std::wstring wideMode(mode, mode + std::strlen(mode));
+        return ::_wfopen(path.c_str(), wideMode.c_str());
+#else
+        return std::fopen(path.c_str(), mode);
+#endif
+    }
+
     bool safeRelativePath(std::string_view suffix, std::filesystem::path &relative)
     {
         relative = std::filesystem::path(suffix).lexically_normal();
@@ -286,13 +296,13 @@ int32_t PS2Vfs::open(std::string_view path, uint32_t flags, const PS2VfsMounts &
             return -1;
         }
 
-        FILE *stream = std::fopen(hostPath.string().c_str(), hostMode(flags));
+        FILE *stream = openHostStream(hostPath, hostMode(flags));
         const uint32_t access = flags & PS2_FIO_O_RDWR;
         if (!stream && !exists && (flags & PS2_FIO_O_CREAT) != 0u &&
             access == PS2_FIO_O_RDWR &&
             (flags & (PS2_FIO_O_TRUNC | PS2_FIO_O_APPEND)) == 0u)
         {
-            stream = std::fopen(hostPath.string().c_str(), "w+b");
+            stream = openHostStream(hostPath, "w+b");
         }
         if (!stream)
             return -1;

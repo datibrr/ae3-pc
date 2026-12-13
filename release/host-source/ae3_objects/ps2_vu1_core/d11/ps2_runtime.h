@@ -301,6 +301,7 @@ public:
     void writeVuFbrst(R5900Context &context, uint32_t value);
     void syncVu1Status(R5900Context &context) const;
     bool loadELF(const std::string &elfPath);
+    bool loadElfPath(const std::filesystem::path &elfPath);
     void run();
     // True only after a complete, closed explicit tempo-stop session.
     bool researchTempoSessionCompleted() const noexcept;

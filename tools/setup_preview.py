@@ -1,25 +1,36 @@
 """Set up the local Windows preview from a player's European disc image."""
 
 import argparse
+import hashlib
 import json
+import os
 from pathlib import Path
+import stat
 import sys
 from tempfile import TemporaryDirectory
 
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
+from release.package_identity import (
+    is_reparse_point, outdated_installation, read_build_id, require_build_id, update_backup,
+)
 from recomp_release_preflight import (
     CONTROLLER_SLOTS,
     DISPLAY_RATES,
     LIST_CONTROLLERS,
     MANIFEST,
     NO_TIME_LIMIT,
+    RAW_CARD_BYTES,
     RUNTIME_MANIFEST,
     attach_disc,
     check_crt,
     launch,
+    launch_lock,
     list_controllers,
+    package_manifest,
+    running_guests,
+    sha256,
     verified_runtime_manifest,
     verify,
 )
@@ -57,25 +68,112 @@ def require_runtime_template(path):
     if not (root / RUNTIME_MANIFEST).is_file():
         raise ValueError(
             f"Die lokal gebaute Laufzeitvorlage fehlt unter {root}. Erwartet wird {RUNTIME_MANIFEST}. "
-            "Die Bauanleitung steht in tools/recomp/host_release/README.md "
+            "Die Bauanleitung steht in tools/recomp_feasibility_codex/host_release/README.md "
             "unter „Windows-Vorschau zusammenstellen“. Für eine vorhandene Vorlage --runtime-root angeben."
         )
     return root
 
 
-def install(iso_path, runtime_root, output):
+def restored_card(output, *, installed=False):
+    """Find a Raw8 card without traversing links or junctions."""
+    profile = output / "profile"
+    card = profile / "slot0.ps2"
+    for path, is_kind in ((output, stat.S_ISDIR), (profile, stat.S_ISDIR), (card, stat.S_ISREG)):
+        try:
+            attributes = path.lstat()
+        except FileNotFoundError:
+            if path == output or installed:
+                return None
+            raise FileExistsError(f"Der Spielordner enthält keine einzelne wiederhergestellte Speicherkarte: {output}") from None
+        if not is_kind(attributes.st_mode) or is_reparse_point(attributes):
+            raise FileExistsError(f"Unerwarteter Pfad im vorhandenen Spielordner: {path}")
+    if not installed and (set(output.iterdir()) != {profile} or set(profile.iterdir()) != {card}):
+        raise FileExistsError(f"Der Spielordner enthält zusätzliche Dateien: {output}")
+    if attributes.st_size != RAW_CARD_BYTES:
+        raise ValueError(f"Die wiederhergestellte Speicherkarte hat keine gültige Raw8-Größe: {card}")
+    return card
+
+
+def copy_profile_card(card, staging):
+    data = card.read_bytes()
+    if len(data) != RAW_CARD_BYTES or sha256(card) != hashlib.sha256(data).hexdigest():
+        raise ValueError("Die Speicherkarte wurde beim Kopieren geändert.")
+    profile = staging / "profile"
+    profile.mkdir()
+    with (profile / "slot0.ps2").open("xb") as target:
+        target.write(data)
+        target.flush()
+        os.fsync(target.fileno())
+
+
+def publish_installation(staging, output, backup, rename):
+    if restored_card(backup) is not None:
+        raise FileExistsError(f"Die Sicherung der Speicherkarte ist bereits vorhanden: {backup}")
+    if restored_card(output) is None:
+        rename(staging, output)
+        return
+    # Keep the original outside TemporaryDirectory so an interrupted rename can be recovered.
+    rename(output, backup)
+    try:
+        card = restored_card(backup)
+        if card is None:
+            raise OSError(f"Die Sicherung der Speicherkarte fehlt: {backup}")
+        copy_profile_card(card, staging)
+        rename(staging, output)
+    except BaseException:
+        try:
+            if output.exists() or output.is_symlink():
+                raise FileExistsError(output)
+            rename(backup, output)
+        except OSError as error:
+            raise OSError(f"Die vorherige Speicherkarte liegt weiterhin in der Sicherung: {backup}") from error
+        raise
+
+
+def publish_update(staging, output, expected, rename):
+    with launch_lock() as acquired:
+        if not acquired or running_guests():
+            raise OSError("Bitte das laufende Spiel schließen und die Einrichtung fortsetzen.")
+        previous = outdated_installation(output, MANIFEST, expected)
+        if previous is None:
+            raise ValueError("Das Update benötigt eine vorhandene ältere PAL-Installation.")
+        backup = update_backup(output, expected)
+        if previous == output and (backup.exists() or backup.is_symlink()):
+            raise FileExistsError(f"Die Sicherung der vorherigen Installation ist bereits vorhanden: {backup}")
+        card = restored_card(previous, installed=True)
+        if card is not None:
+            copy_profile_card(card, staging)
+        if previous == output:
+            rename(output, backup)
+        try:
+            rename(staging, output)
+        except OSError as error:
+            raise OSError(f"Einrichtung fehlgeschlagen ({error}). Die vorherige Installation liegt unter {backup}.") from error
+
+
+def install(iso_path, runtime_root, output, *, expected_build_id=None, upgrade=False):
     from import_disc import prepare_disc, pycdlib, rename_when_released
     from pycdlib.pycdlibexception import PyCdlibException
 
     iso_path = iso_path.resolve(strict=True)
     if not iso_path.is_file() or iso_path.suffix.casefold() != ".iso":
         raise ValueError("Bitte eine ISO-Datei der europäischen PS2-Disc SCES-53642 auswählen.")
-    if output.exists() or output.is_symlink():
-        raise FileExistsError(output)
+    backup = output.with_name(output.name + ".profile-before-setup")
+    if upgrade:
+        if outdated_installation(output, MANIFEST, expected_build_id) is None:
+            raise ValueError("Das Update benötigt eine vorhandene ältere PAL-Installation.")
+    else:
+        if restored_card(backup) is not None:
+            if restored_card(output) is not None:
+                raise FileExistsError(f"Im Spielordner und in der Sicherung liegt eine Speicherkarte: {backup}")
+            rename_when_released(backup, output)
+        restored_card(output)
 
     runtime_root = require_runtime_template(runtime_root)
     check_crt(runtime_root)
     runtime = verified_runtime_manifest(runtime_root)
+    if expected_build_id is not None:
+        require_build_id(runtime, expected_build_id)
     runtime_bytes = sum(entry["bytes"] for entry in runtime["files"].values())
 
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -91,8 +189,11 @@ def install(iso_path, runtime_root, output):
                     disc.close()
         except PyCdlibException as error:
             raise ValueError("Die ISO enthält keine lesbare Ape-Escape-3-Disc der erwarteten Version.") from error
-        count = attach_disc(runtime_root, staging)
-        rename_when_released(staging, output)
+        count = attach_disc(runtime_root, staging, expected_build_id=expected_build_id)
+        if upgrade:
+            publish_update(staging, output, expected_build_id, rename_when_released)
+        else:
+            publish_installation(staging, output, backup, rename_when_released)
     return count
 
 
@@ -105,6 +206,7 @@ def main(argv=None):
     operation.add_argument("--prepare-only", action="store_true", help="Einrichten und prüfen, ohne das Spiel zu starten.")
     operation.add_argument(LIST_CONTROLLERS, action="store_true", help="Verfügbare Controller als JSON ausgeben.")
     operation.add_argument("--launcher-ui", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--upgrade", action="store_true", help=argparse.SUPPRESS)
     duration = parser.add_mutually_exclusive_group()
     duration.add_argument("--minutes", type=int, default=45, metavar="1–180", help="Laufzeit der internen Vorschau.")
     duration.add_argument(NO_TIME_LIMIT, dest="minutes", action="store_const", const=None,
@@ -128,8 +230,17 @@ def main(argv=None):
         parser.error("Anzeigeoptionen erfordern --launcher-ui.")
     if args.live_input_bindings is not None and not args.launcher_ui:
         parser.error("--live-input-bindings erfordert --launcher-ui.")
-    output = args.root.resolve()
+    if args.upgrade and not (args.prepare_only and args.iso and args.runtime_root):
+        parser.error("--upgrade erfordert --prepare-only, --iso und --runtime-root.")
+    output = args.root.parent.resolve() / args.root.name
     try:
+        expected_build_id = read_build_id(TOOLS.parent)
+        if args.upgrade:
+            count = install(args.iso, args.runtime_root, output, expected_build_id=expected_build_id, upgrade=True)
+            print(f"{count} Paketdateien eingerichtet und geprüft.")
+            return 0
+        if expected_build_id is not None and (output / MANIFEST).is_file():
+            require_build_id(package_manifest(output, MANIFEST), expected_build_id)
         if args.list_controllers:
             if (args.iso or args.runtime_root or args.capture_pad or args.controller_slot != "auto"
                     or args.controller_guid is not None or args.input_bindings is not None
@@ -145,13 +256,13 @@ def main(argv=None):
                 print(f"{verify(output)} Paketdateien geprüft.")
                 return 0
         else:
-            if output.exists():
-                raise FileExistsError(output)
+            restored_card(output)
             runtime_root = require_runtime_template(args.runtime_root)
             iso_path = args.iso if args.iso is not None else choose_iso()
             if iso_path is None:
                 return 0
-            print(f"{install(iso_path, runtime_root, output)} Paketdateien eingerichtet und geprüft.")
+            count = install(iso_path, runtime_root, output, expected_build_id=expected_build_id)
+            print(f"{count} Paketdateien eingerichtet und geprüft.")
             if args.prepare_only:
                 return 0
         return launch(output, args.minutes, prepare_only=False, no_card=False, muted=False,

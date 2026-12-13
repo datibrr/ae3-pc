@@ -1,4 +1,4 @@
-// microVU adapter, replay inside run(). Included right
+// microVU adapter, replay inside run() (CLAUDE2, 12.11.2026). Included right
 // after ps2_vu1_microvu_shadow_start.inc, before any translated block or pair.
 // Only active with AE3_MICROVU_ADAPTER=1 for a program whose prediction passed
 // every check at its start. The interpreter's own machinery does the visible
@@ -141,7 +141,7 @@
             m_state.branchDelay = 0u;
             m_state.accOverflow = p.accOverflow;
             std::memcpy(vuData, p.data.data(), 16384u);
-            // Write bookkeeping from the timing replay (checked 16/16 against vu1.obs).
+            // Write bookkeeping from the timing replay (CLAUDE1, checked 16/16 against vu1.obs).
             m_nextWriteSequence = p.timing.sequence;
             m_efuResourceReady = p.timing.efuResourceReady;
             for (uint32_t reg = 0; reg < 32u; ++reg)

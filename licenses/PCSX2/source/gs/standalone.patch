@@ -579,7 +579,7 @@ diff --git a/gs_host.cpp b/gs_host.cpp
 new file mode 100644
 --- /dev/null
 +++ b/gs_host.cpp
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,100 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Real offscreen replay host. No foreign EE/IOP VM exists in this module.
 +#include "PrecompiledHeader.h"
@@ -595,7 +595,7 @@ new file mode 100644
 +#include <fstream>
 +#include <stdexcept>
 +
-+extern std::string g_ae3_resource_root;
++extern std::filesystem::path g_ae3_resource_root;
 +namespace Host
 +{
 +    std::optional<WindowInfo> AcquireRenderWindow(bool)
@@ -621,11 +621,10 @@ new file mode 100644
 +    { throw std::runtime_error(std::string(title)+": "+std::string(message)); }
 +    std::optional<std::vector<u8>> ReadResourceFile(const char* filename)
 +    {
-+        const auto root = std::filesystem::path(g_ae3_resource_root).lexically_normal();
-+        const auto rel = std::filesystem::path(filename);
-+        if (rel.is_absolute() || std::find(rel.begin(),rel.end(),"..") != rel.end())
++        const auto rel = std::filesystem::u8path(filename);
++        if (rel.has_root_path() || std::find(rel.begin(),rel.end(),"..") != rel.end())
 +            throw std::runtime_error("Resource path outside bound root");
-+        std::ifstream f(root/rel,std::ios::binary|std::ios::ate);
++        std::ifstream f(g_ae3_resource_root/rel,std::ios::binary|std::ios::ate);
 +        if (!f || f.tellg() < 0 || f.tellg() > 16*1024*1024) return std::nullopt;
 +        std::vector<u8> b(static_cast<size_t>(f.tellg())); f.seekg(0);
 +        f.read(reinterpret_cast<char*>(b.data()),b.size());
@@ -734,7 +733,7 @@ diff --git a/gs_module_v2.cpp b/gs_module_v2.cpp
 new file mode 100644
 --- /dev/null
 +++ b/gs_module_v2.cpp
-@@ -0,0 +1,870 @@
+@@ -0,0 +1,872 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#define AE3_GS_MODULE_BUILD
 +#include "PrecompiledHeader.h"
@@ -771,7 +770,7 @@ new file mode 100644
 +thread_local bool g_ae3GpuClutProofRequested=false;
 +
 +Pcsx2Config::GSOptions GSConfig;
-+std::string g_ae3_resource_root;
++std::filesystem::path g_ae3_resource_root;
 +namespace EmuFolders { extern std::string Cache,Logs,Snapshots,Videos,Textures; }
 +namespace
 +{
@@ -1193,8 +1192,10 @@ new file mode 100644
 +{
 +    return call([&] {
 +        require(resources && scratch && owner==0 && !g_gs_device && !g_gs_renderer,"Invalid or duplicate GS create");
-+        require(std::filesystem::path(resources).is_absolute() && std::filesystem::is_directory(resources),"Invalid absolute resource root");
-+        require(std::filesystem::path(scratch).is_absolute() && std::filesystem::is_directory(scratch),"Invalid absolute scratch root");
++        const auto resourcePath=std::filesystem::u8path(resources);
++        const auto scratchPath=std::filesystem::u8path(scratch);
++        require(resourcePath.is_absolute() && std::filesystem::is_directory(resourcePath),"Invalid absolute resource root");
++        require(scratchPath.is_absolute() && std::filesystem::is_directory(scratchPath),"Invalid absolute scratch root");
 +        const char* scaleOption=std::getenv("AE3_GS_RESOLUTION_SCALE");
 +        int resolutionScale=1;
 +        if (scaleOption)
@@ -1203,7 +1204,7 @@ new file mode 100644
 +                    "AE3_GS_RESOLUTION_SCALE accepts 1, 2 or 3");
 +            resolutionScale=scaleOption[0]-'0';
 +        }
-+        owner=GetCurrentThreadId(); last_error.clear(); g_ae3_resource_root=resources;
++        owner=GetCurrentThreadId(); last_error.clear(); g_ae3_resource_root=resourcePath.lexically_normal();
 +        rawInputMode=RawInputMode::Unset;
 +        forgetGpuClut();
 +#if AE3_GS_GPU_CLUT_LATCH_DIAGNOSTICS

@@ -19,17 +19,21 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-
 TOOLS = Path(__file__).resolve().parents[1]
 PROJECT = TOOLS.parent
 LOCAL = PROJECT / "local"
-RECOMP = TOOLS / "recomp"
-HOST = RECOMP / "host_release"
+CODEX = TOOLS / "recomp_feasibility_codex"
+HOST = CODEX / "host_release"
 WORK = LOCAL / "release-build"
 DEFAULT_HOST_SOURCE = PROJECT / "release/host-source"
 DEFAULT_PS2RECOMP = PROJECT / "external/PS2Recomp"
-sys.path.insert(0, str(RECOMP))
-from compile_generated import NINJA, VS_BUILD_TOOLS  # noqa: E402
+sys.path[:0] = [str(TOOLS / "release"), str(TOOLS), str(CODEX)]
+from compile_generated import (  # noqa: E402
+    NINJA, VS_BUILD_TOOLS, msvc_environment_command, parse_msvc_environment,
+)
+from release.package_identity import BUILD_ID_FIELD, GROUPED_TEST_MARKER, read_build_id  # noqa: E402
+from resume_generated import RESUME_REBUILD_REQUIRED  # noqa: E402
+from toolchain import MAX_ROOT_LENGTH, windows_path_length  # noqa: E402
 
 
 TOOLSET = "14.44.35207"
@@ -112,7 +116,9 @@ class Config:
     recompiler_sha256: str = "<SHA-256 aus prebuilt-manifest.json>"
     prebuilt_groups: frozenset = frozenset()
     manifest_sha256: str | None = None
+    package_build_id: str | None = None
     grouped_ee: bool = False
+    pal_hud_anchors: bool = False
 
 
 @dataclass
@@ -142,17 +148,17 @@ def read_json(path):
     return json.loads(path.read_bytes())
 
 
-def complete_json(path):
+def complete_json(path, *artifacts):
     def check():
         try:
-            return read_json(path).get("complete") is True
+            return read_json(path).get("complete") is True and all(item.is_file() for item in artifacts)
         except (OSError, ValueError, AttributeError):
             return False
     return check
 
 
-def exists(path):
-    return path.is_file
+def exists(*paths):
+    return lambda: all(path.is_file() for path in paths)
 
 
 # Vorab-Bauteile
@@ -214,13 +220,12 @@ def verify_prebuilt(root):
 def toolchain_commands(folder):
     script = folder / "msvc_environment.cmd"
     vswhere = [str(VSWHERE), "-products", "*", "-version", "[17.0,18.0)", "-format", "json", "-utf8"]
-    return vswhere, script, [str(Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32/cmd.exe"),
-                             "/d", "/u", "/c", str(script)]
+    return vswhere, script, msvc_environment_command()
 
 
 def environment_script(dev_cmd):
     return (f'@echo off\r\ncall "{dev_cmd}" -no_logo -arch=x64 -host_arch=x64 '
-            f"-vcvars_ver={TOOLSET} -winsdk={WINDOWS_SDK} >nul\r\n"
+            f"-vcvars_ver={TOOLSET} -winsdk={WINDOWS_SDK} 1>&2\r\n"
             "if errorlevel 1 exit /b %errorlevel%\r\nset\r\n")
 
 
@@ -261,11 +266,50 @@ def ninja_in(tools):
     return NINJA if tools.resolve() == VS_BUILD_TOOLS.resolve() else tools / NINJA_RELATIVE
 
 
+class VsDevCmdError(BuildError):
+    def __init__(self, result):
+        # Never log raw shell output. It may contain paths, tokens or the entire environment.
+        data = result.stderr or b""
+        text = data.replace(b"\0", b"").lower()
+        status = f"VsDevCmd (Status {result.returncode}, MSVC {TOOLSET}, Windows SDK {WINDOWS_SDK})"
+        if b"too long" in text or b"zu lang" in text:
+            de = "Die Befehlszeile ist zu lang. Prüfe PATH auf doppelte Einträge."
+            en = "The command line is too long. Check PATH for duplicate entries."
+        elif b"unexpected" in text or b"syntaktisch" in text or b"syntax" in text:
+            de = "Syntaxfehler in cmd. Prüfe PATH auf fehlerhafte Anführungszeichen."
+            en = "Command syntax error. Check PATH for mismatched quotes."
+        elif b"access is denied" in text or b"zugriff verweigert" in text:
+            de = "Zugriff verweigert. Prüfe die Zugriffsrechte auf die Build Tools und den TEMP-Ordner."
+            en = "Access denied. Check permissions for the Build Tools and TEMP folder."
+        else:
+            de = "Teste VsDevCmd in einer neuen Eingabeaufforderung und prüfe die Komponenten im Visual Studio Installer."
+            en = "Test VsDevCmd in a new Command Prompt and check the components in Visual Studio Installer."
+        self.english = f"{status} failed. {en}"
+        super().__init__(f"{status} fehlgeschlagen. {de}")
+
+
 def developer_environment(run=subprocess.run):
     """Liefert genau eine x64-Entwicklerumgebung mit gepinntem Toolset und SDK."""
     LOCAL.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="ae3-msvc-", dir=LOCAL) as folder:
         return capture_environment(Path(folder), run)
+
+
+def isolated_setup(setup):
+    """Use only the system tools and Git for the private VS setup process."""
+    root = Path(setup.get("SYSTEMROOT", "C:/Windows"))
+    system = root / "System32"
+    folders = [system, root, system / "Wbem", system / "WindowsPowerShell/v1.0"]
+    git = shutil.which("git.exe", path=setup.get("PATH", ""))
+    if git and Path(git).is_absolute() and not any(c in git for c in '"&|<>^%;\r\n'):
+        folders.append(Path(git).parent)
+    clean = {k: v for k, v in setup.items()
+             if not k.startswith(("VSCMD_", "__VSCMD_")) and k not in
+             {"VSINSTALLDIR", "VCINSTALLDIR", "VCTOOLSINSTALLDIR", "INCLUDE", "LIB", "LIBPATH",
+              "VCTOOLSVERSION", "WINDOWSSDKDIR", "WINDOWSSDKVERSION", "DEVENVDIR", "CL", "_CL_", "LINK"}}
+    clean["PATH"] = os.pathsep.join(map(str, folders))
+    clean["VSCMD_SKIP_SENDTELEMETRY"] = "1"
+    return clean
 
 
 def capture_environment(folder, run):
@@ -286,18 +330,23 @@ def capture_environment(folder, run):
     setup["VSCMD_SKIP_SENDTELEMETRY"] = "1"
     # Die Ausgabe von `set` bleibt im Speicher und wird nie angezeigt oder gespeichert.
     # cmd /u schreibt `set` als UTF-16LE: Umlaute im Benutzernamen (TEMP, PATH) bleiben unversehrt.
+    # VsDevCmd expands PATH inside cmd blocks. Quotes can break parsing (255),
+    # and a long line can silently truncate PATH even with a zero exit status.
+    path = setup.get("PATH", "")
+    isolated = '"' in path or len(path) > 5000
+    if isolated:
+        setup = isolated_setup(setup)
     result = run(command, cwd=folder, env=setup, capture_output=True, check=False)
+    if result.returncode == 255 and not isolated:
+        isolated = True
+        setup = isolated_setup(setup)
+        result = run(command, cwd=folder, env=setup, capture_output=True, check=False)
     if result.returncode:
-        raise BuildError(f"VsDevCmd konnte das MSVC-Toolset {TOOLSET} oder das Windows SDK {WINDOWS_SDK} "
-                         f"nicht einrichten (Status {result.returncode}). Beide im Visual Studio Installer ergänzen.")
-    env = {}
-    output = result.stdout
-    if isinstance(output, bytes):
-        output = output.decode("utf-16-le", errors="replace")
-    for line in output.splitlines():
-        name, separator, value = line.partition("=")
-        if separator and name and not name.startswith("="):
-            env[name] = value
+        raise VsDevCmdError(result)
+    try:
+        env = parse_msvc_environment(result.stdout, preserve_case=True)
+    except ValueError:
+        raise BuildError("VsDevCmd lieferte keine gültige UTF-16LE-Entwicklerumgebung.") from None
     upper = {name.upper(): value for name, value in env.items()}
     if upper.get("VSCMD_ARG_TGT_ARCH") != "x64":
         raise BuildError("VsDevCmd hat keine x64-Umgebung eingerichtet.")
@@ -308,6 +357,19 @@ def capture_environment(folder, run):
     compiler = shutil.which("cl.exe", path=upper.get("PATH", ""))
     if not compiler or not Path(compiler).resolve().is_relative_to(tools.resolve()):
         raise BuildError("cl.exe aus den Visual Studio 2022 Build Tools ist nicht im Suchpfad.")
+    if isolated:
+        if not shutil.which("git.exe", path=upper.get("PATH", "")):
+            raise BuildError("Git für Windows fehlt im isolierten Suchpfad. Bitte den Git-Installationspfad prüfen.")
+        # Verify SDK headers, x64 compiler and linker without executing the probe.
+        source = folder / "check_vs.cpp"
+        source.write_text("#include <windows.h>\nint main() { return GetCurrentProcessId() == 0; }\n",
+                          encoding="ascii")
+        probe = run([compiler, "/nologo", "/MD", source.name, "/Fe:check_vs.exe"], cwd=folder,
+                    env=env, capture_output=True, check=False)
+        if probe.returncode or not (folder / "check_vs.exe").is_file():
+            raise BuildError(f"MSVC {TOOLSET} und Windows SDK {WINDOWS_SDK}: Compiler- oder Linktest "
+                             f"fehlgeschlagen (Status {probe.returncode}). Im Visual Studio Installer reparieren.")
+        env["AE3_ISOLATED_VS"] = "1"
     # compile_generated.py (Schritt 8) liest den Installationsordner von hier statt des Standardpfads.
     env["AE3_VS_INSTALL"] = str(tools)
     return env
@@ -326,10 +388,12 @@ def plan_steps(cfg):
     runner_objects = prebuilt / "runner-objects" if "runner-objects" in cfg.prebuilt_groups else work / "runner-objects"
     ui = prebuilt / "ui" if "ui" in cfg.prebuilt_groups else work / "ui"
     ee_options = ["--grouped-ninja"] if cfg.grouped_ee else []
+    hud_options = ["--pal-hud-anchors"] if cfg.pal_hud_anchors else []
+    package_options = ["--package-build-id", cfg.package_build_id] if cfg.package_build_id else []
     license_inputs = work / "license-inputs.json"
 
     def write_license_inputs():
-        inputs = dict(tools=RECOMP, host_receipt=work / "host/receipt.json", link_receipt=work / "link/receipt.json",
+        inputs = dict(tools=CODEX, host_receipt=work / "host/receipt.json", link_receipt=work / "link/receipt.json",
                       ps2recomp_checkout=cfg.ps2recomp, ui_archives=prebuilt / "ui-archives",
                       ui_receipt=ui / "receipt.json", pcsx2_archives=prebuilt / "pcsx2-archives",
                       gs_release_build=prebuilt / "gs", microvu_build=prebuilt / "microvu",
@@ -349,48 +413,55 @@ def plan_steps(cfg):
         Step("ee-quellen", ee, python(
             HOST / "prepare_ee_sources.py", "--iso", cfg.iso, "--upstream", cfg.ps2recomp,
             "--prebuilt-recompiler", prebuilt / RECOMPILER, "--prebuilt-recompiler-sha256", cfg.recompiler_sha256,
-            "--out", ee), complete_json(ee / "result.json")),
+            "--out", ee, *hud_options),
+            complete_json(ee / "result.json", elf, recompiler, generated / "register_functions.cpp")),
         Step("ee-makros", work / "ee-macros", python(
             HOST / "prepare_ee_macros.py", "--host-source", host_source, "--out", work / "ee-macros"),
-            complete_json(work / "ee-macros/report.json")),
+            complete_json(work / "ee-macros/report.json", work / "ee-macros/ps2_runtime_macros.h")),
         Step("vu0", work / "vu0", python(
             HOST / "prepare_vu0.py", "--elf", elf,
             "--core", host_source / "ae3_objects/ps2_vu1_core/d07/ps2_vu1_core.cpp", "--out", work / "vu0"),
-            complete_json(work / "vu0/report.json")),
+            complete_json(work / "vu0/report.json", work / "vu0/ps2_vu0_hot_blocks.inc",
+                          work / "vu0/ps2_vu0_hot_blocks_control.h", work / "vu0/ps2_vu0_form13_direct_words.inc",
+                          work / "vu0/ps2_vu0_form13.inc", work / "vu0/ps2_vu0_matrix_whole.inc")),
         Step("kernel-lookups", work / "lookups", python(
-            RECOMP / "prepare_copied_lookups.py", "--source-only", "--elf", elf, "--recompiler", recompiler,
-            "--local-root", LOCAL, "--output", work / "lookups"), complete_json(work / "lookups/report.json")),
+            CODEX / "prepare_copied_lookups.py", "--source-only", "--elf", elf, "--recompiler", recompiler,
+            "--local-root", LOCAL, "--output", work / "lookups"),
+            complete_json(work / "lookups/report.json", work / "lookups/copied_lookup_provider.cpp")),
         Step("hostarchiv", work / "host", python(
             HOST / "runtime/build_host_archive.py", "--base", host_source, "--generated-vu0", work / "vu0",
             "--lookups", work / "lookups", "--generated-ee", generated, "--deps", prebuilt / "host-deps",
             "--ffmpeg-mpeg2", prebuilt / "ffmpeg/installed", "--microvu-primary", prebuilt / MICROVU_PRIMARY,
             "--microvu-secondary", prebuilt / MICROVU_SECONDARY, "--late-bosses",
             "--jobs", host_jobs, "--out", work / "host"),
-            complete_json(work / "host/receipt.json")),
+            complete_json(work / "host/receipt.json", work / "host/ae3_research_runtime.lib")),
     ]
     if "runner-objects" not in cfg.prebuilt_groups:
         steps.append(Step("runner-objekte", runner_objects, python(
-            HOST / "runner/build_runner_objects.py", "--base", host_source, "--tools", RECOMP,
+            HOST / "runner/build_runner_objects.py", "--base", host_source, "--tools", CODEX,
             "--deps", prebuilt / "host-deps", "--jobs", host_jobs, "--out", runner_objects),
-            complete_json(runner_objects / "receipt.json")))
+            complete_json(runner_objects / "receipt.json", runner_objects / "ps2_log_fast.cpp.obj",
+                          runner_objects / "research_main.cpp.obj", runner_objects / "ps2_debug_panel.cpp.obj")))
     if "ui" not in cfg.prebuilt_groups:
         steps.append(Step("ui-archive", ui, python(
             HOST / "ui/build_ui_archives.py", "--archives", prebuilt / "ui-archives", "--jobs", host_jobs,
-            "--out", ui), complete_json(ui / "receipt.json")))
+            "--out", ui), complete_json(ui / "receipt.json", ui / "raylib.lib", ui / "ae3_imgui.lib",
+                                        ui / "ae3_rlimgui.lib")))
     steps += [
         Step("ee-kompilierung", work / "ee-build", python(
-            RECOMP / "compile_generated.py", "--generated", generated, "--upstream", host_source,
+            CODEX / "compile_generated.py", "--generated", generated, "--upstream", host_source,
             "--runtime-macros", work / "ee-macros/ps2_runtime_macros.h", "--generator", "Ninja", "--pch",
             "--no-runtime-logs", "--vcvars-ver", TOOLSET, "--winsdk", WINDOWS_SDK, "--parallel", cfg.jobs,
-            "--out", work / "ee-build", "--run", *ee_options), complete_json(work / "ee-build/report.json"),
-            resume_command=python(RECOMP / "resume_generated.py", "--out", work / "ee-build", "--run"),
+            "--out", work / "ee-build", "--run", *ee_options),
+            complete_json(work / "ee-build/report.json", work / "ee-build/build/build.ninja"),
+            resume_command=python(CODEX / "resume_generated.py", "--out", work / "ee-build", "--run"),
             progress_log=ninja_log, progress_unit=" Gruppen" if cfg.grouped_ee else ""),
         Step("link", work / "link", python(
             HOST / "link_windows.py", "--ee-build", work / "ee-build", "--entry-objects", runner_objects,
             "--host", work / "host/ae3_research_runtime.lib", "--iop", prebuilt / "iop/ae3_research_iop.lib",
             "--raylib", ui / "raylib.lib", "--imgui", ui / "ae3_imgui.lib", "--rlimgui", ui / "ae3_rlimgui.lib",
             "--ffmpeg", prebuilt / FFMPEG_BIN, "--ffmpeg-mpeg2", "--studio-f", "--late-bosses", "--out", work / "link"),
-            complete_json(work / "link/receipt.json")),
+            complete_json(work / "link/receipt.json", work / "link/ae3_research_runner.exe")),
         Step("lizenzen", work / "licenses", python(
             HOST / "licenses/stage_licenses.py", "--inputs", license_inputs, "--out", work / "licenses",
             isolated=True), exists(work / "licenses/source-components.json"), prepare=write_license_inputs,
@@ -400,8 +471,9 @@ def plan_steps(cfg):
             "--graphics", prebuilt / GS_DLL, "--resources", prebuilt / "gs-resources",
             "--dll-dir", prebuilt / FFMPEG_BIN, "--dll-dir", (prebuilt / MICROVU_PRIMARY).parent,
             "--dll-dir", (prebuilt / MICROVU_SECONDARY).parent, "--profile", HOST / "preview_profile.json",
-            "--licenses", work / "licenses", "--root", work / "windows-runtime", isolated=True),
-            exists(work / "windows-runtime/ae3-runtime-inputs.json")),
+            "--licenses", work / "licenses", "--root", work / "windows-runtime", *package_options, isolated=True),
+            exists(work / "windows-runtime/ae3-runtime-inputs.json",
+                   work / "windows-runtime/runtime/ae3_research_runner.exe")),
         Step("pruefung", None, python(
             TOOLS / "recomp_release_preflight.py", "verify", "--root", work / "windows-runtime", isolated=True)),
     ]
@@ -414,7 +486,7 @@ def plan_steps(cfg):
 def identity(cfg):
     return dict(iso=str(cfg.iso), iso_bytes=cfg.iso.stat().st_size, prebuilt=str(cfg.prebuilt),
                 prebuilt_manifest_sha256=cfg.manifest_sha256, host_source=str(cfg.host_source),
-                ps2recomp=str(cfg.ps2recomp))
+                ps2recomp=str(cfg.ps2recomp), **{BUILD_ID_FIELD: cfg.package_build_id})
 
 
 def save_state(path, state):
@@ -436,6 +508,8 @@ def open_state(cfg, resume, fresh=False):
         state = dict(schema=1, **identity(cfg), completed=[])
         if cfg.grouped_ee:
             state["grouped_ee"] = True
+        if cfg.pal_hud_anchors:
+            state["pal_hud_anchors"] = True
         save_state(path, state)
         return state
     if not path.is_file():
@@ -445,6 +519,8 @@ def open_state(cfg, resume, fresh=False):
     changed = [key for key, value in expected.items() if state.get(key) != value]
     if state.get("grouped_ee", False) != cfg.grouped_ee:
         changed.append("grouped_ee")
+    if state.get("pal_hud_anchors", False) != cfg.pal_hud_anchors:
+        changed.append("pal_hud_anchors")
     if state.get("schema") != 1 or changed:
         raise BuildError("Der vorhandene Bau gehört zu anderen Eingaben (" + ", ".join(changed or ["schema"])
                          + "). Den Ordner selbst entfernen und neu beginnen.")
@@ -463,7 +539,8 @@ def set_aside(output):
 def resumable_compile(output):
     try:
         report = read_json(output / "report.json")
-        return report.get("generator") == "Ninja" and report["runs"][0]["exit_code"] == 0
+        return (report.get("generator") == "Ninja" and report["runs"][0]["exit_code"] == 0
+                and all((output / name).is_file() for name in ("build/build.ninja", "build/CMakeCache.txt")))
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         return False
 
@@ -526,12 +603,21 @@ def tail(log, lines=30):
 def run_steps(cfg, steps, state, env, executor=execute, emit=print):
     total = len(steps)
     logs = cfg.work / "logs"
+    state_path = cfg.work / STATE_FILE
+    completed = state["completed"]
+    if completed != [step.name for step in steps[:len(completed)]]:
+        raise BuildError("Die gespeicherten Bauschritte passen nicht zum aktuellen Bauplan.")
     logs.mkdir(exist_ok=True)
     for index, step in enumerate(steps, 1):
         emit(f"SCHRITT {index}/{total} {step.name}", flush=True)
-        if step.name in state["completed"]:
-            emit("  bereits erledigt", flush=True)
-            continue
+        if index <= len(completed):
+            if step.done is not None and step.done():
+                emit("  bereits erledigt", flush=True)
+                continue
+            if step.done is not None:
+                emit("  das bisherige Ergebnis fehlt oder ist unvollständig, baut ab hier erneut", flush=True)
+            del completed[index-1:]
+            save_state(state_path, state)
         command = step.command
         if step.output is not None and step.output.exists():
             if step.resume_command is not None and resumable_compile(step.output):
@@ -544,6 +630,9 @@ def run_steps(cfg, steps, state, env, executor=execute, emit=print):
         log = logs / f"{index:02}-{step.name}.log"
         progress = NinjaProgress(step.progress_log, emit, step.progress_unit) if step.progress_log is not None else None
         status = executor(command, log, env, progress)
+        if command is step.resume_command and status == RESUME_REBUILD_REQUIRED:
+            emit(f"  Compiler-Eingaben geändert. Alter Bau gesichert unter {set_aside(step.output)}.", flush=True)
+            status = executor(step.command, log, env, progress)
         if status:
             details = tail(log)
             raise BuildError(f"SCHRITT {index}/{total} {step.name} ist mit Status {status} fehlgeschlagen. "
@@ -553,8 +642,8 @@ def run_steps(cfg, steps, state, env, executor=execute, emit=print):
         if step.done is not None and not step.done():
             raise BuildError(f"SCHRITT {index}/{total} {step.name} meldete Erfolg, aber sein Ergebnis fehlt "
                              f"oder ist unvollständig. Protokoll: {log}")
-        state["completed"].append(step.name)
-        save_state(cfg.work / STATE_FILE, state)
+        completed.append(step.name)
+        save_state(state_path, state)
 
 
 def manifest_overview(cfg, emit):
@@ -589,28 +678,14 @@ def dry_run(cfg, emit=print):
     return 0
 
 
-PATH_MESSAGE = ("Der Ordnerpfad des Pakets enthält Umlaute oder andere Sonderzeichen: {path}\n"
-                "Der Bau unterstützt das noch nicht (der Recompiler öffnet solche Pfade falsch). "
-                "Bitte entpacke das Paket in einen Ordner mit einfachen Buchstaben, zum Beispiel "
-                "C:\\Spiele\\AE3, und starte dort neu.")
-
-
-# Der längste Pfad im EE-Bau liegt 146 Zeichen unter local\release-build (gemessen an 105 051 Dateien).
-# Mit Reserve bis zur Windows-Grenze von 260 Zeichen darf der Paketordner höchstens so lang sein.
-MAX_ROOT_LENGTH = 80
 LENGTH_MESSAGE = ("Der Ordnerpfad des Pakets ist zu lang ({length} Zeichen, höchstens {limit}): {path}\n"
                   "Der Bau legt darunter sehr lange Dateipfade an und würde mittendrin scheitern. "
                   "Bitte entpacke das Paket in einen kurzen Ordner, zum Beispiel C:\\Spiele\\AE3, "
                   "und starte dort neu.")
 
 
-def unsupported_path(path):
-    """Ordner, deren Pfad nicht reines ASCII ist; ps2_recomp liest UTF-8-Pfade aus seiner Konfiguration mit der ANSI-Codepage."""
-    return not str(Path(path).resolve()).isascii()
-
-
 def path_too_long(root):
-    return len(str(Path(root).resolve())) > MAX_ROOT_LENGTH
+    return windows_path_length(root) > MAX_ROOT_LENGTH
 
 
 def check_iso(iso):
@@ -623,11 +698,9 @@ def check_iso(iso):
 
 
 def build(cfg, resume, environment=developer_environment, executor=execute, emit=print, fresh=False):
-    if unsupported_path(cfg.work):
-        raise BuildError(PATH_MESSAGE.format(path=cfg.work.parent.parent))
     root = cfg.work.parent.parent
     if path_too_long(root):
-        raise BuildError(LENGTH_MESSAGE.format(length=len(str(root.resolve())), limit=MAX_ROOT_LENGTH, path=root))
+        raise BuildError(LENGTH_MESSAGE.format(length=windows_path_length(root), limit=MAX_ROOT_LENGTH, path=root))
     check_iso(cfg.iso)
     from toolchain import check_git
     if problem := check_git():
@@ -638,11 +711,22 @@ def build(cfg, resume, environment=developer_environment, executor=execute, emit
             raise BuildError(f"{label} fehlt: {path}")
     emit("Vorab-Bauteile werden geprüft …", flush=True)
     cfg.manifest_sha256, cfg.recompiler_sha256, cfg.prebuilt_groups = verify_prebuilt(cfg.prebuilt)
+    cfg.package_build_id = read_build_id(PROJECT, verify_files=True)
+    if cfg.package_build_id and cfg.grouped_ee != (PROJECT / GROUPED_TEST_MARKER).is_file():
+        raise BuildError("Dieser Bau muss den im Paket festgelegten Kompiliermodus verwenden.")
+    if cfg.package_build_id and any(
+        actual.resolve() != packaged.resolve()
+        for actual, packaged in ((cfg.prebuilt, PROJECT / "prebuilt"), (cfg.host_source, DEFAULT_HOST_SOURCE),
+                                 (cfg.ps2recomp, DEFAULT_PS2RECOMP))
+    ):
+        raise BuildError("Dieser Bau muss die mit dem Paket gelieferten Vorab-Bauteile und Quellen verwenden.")
     if not resume and not fresh and cfg.work.exists():
         raise BuildError(f"Unter {cfg.work} liegt bereits ein Bau. Mit --resume fortsetzen, mit --fresh neu "
                          "beginnen (der alte Bau wird beiseitegelegt) oder den Ordner selbst entfernen.")
     emit("Visual-Studio-Umgebung wird eingerichtet …", flush=True)
     env = environment()
+    if env.get("AE3_ISOLATED_VS") == "1":
+        emit("Visual Studio mit isoliertem Suchpfad geprüft. Compiler- und Linktest bestanden.", flush=True)
     state = open_state(cfg, resume, fresh)
     run_steps(cfg, plan_steps(cfg), state, env, executor, emit)
     runtime = cfg.work / "windows-runtime"
@@ -660,6 +744,8 @@ def main(argv=None):
                         metavar=f"1–{MAX_JOBS}", help="Parallele Compilerläufe für den EE-Bau (Hostbau höchstens 2).")
     parser.add_argument("--grouped-ee", action="store_true",
                         help="Versuch: EE-Quellen in Gruppen kompilieren. Beim Fortsetzen erneut angeben.")
+    parser.add_argument("--pal-hud-anchors", action="store_true",
+                        help="Die geprüften PAL-HUD-Anker für 16:9 einbauen. Beim Fortsetzen erneut angeben.")
     parser.add_argument("--resume", action="store_true", help="Einen unterbrochenen Bau fortsetzen.")
     parser.add_argument("--fresh", action="store_true",
                         help="Einen vorhandenen Bau beiseitelegen (release-build.abgebrochen-N) und neu beginnen.")
@@ -670,12 +756,14 @@ def main(argv=None):
     if args.resume and args.fresh:
         parser.error("--resume und --fresh schließen sich aus.")
     cfg = Config(iso=args.iso.resolve(), prebuilt=args.prebuilt.resolve(), jobs=args.jobs,
-                 host_source=args.host_source.resolve(), ps2recomp=args.ps2recomp.resolve(), grouped_ee=args.grouped_ee)
+                 host_source=args.host_source.resolve(), ps2recomp=args.ps2recomp.resolve(), grouped_ee=args.grouped_ee,
+                 pal_hud_anchors=args.pal_hud_anchors)
     try:
         if args.dry_run:
+            cfg.package_build_id = read_build_id(PROJECT)
             return dry_run(cfg)
         return build(cfg, args.resume, fresh=args.fresh)
-    except BuildError as error:
+    except (BuildError, ValueError) as error:
         print(f"Bau fehlgeschlagen. {error}", file=sys.stderr)
     except KeyboardInterrupt:
         print("Abgebrochen. Mit --resume fortsetzen.", file=sys.stderr)

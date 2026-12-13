@@ -276,7 +276,7 @@ def stage(plan_path, root, *, runtime_only=False):
     return stage_files(rows, profile, root, runtime_only)
 
 
-def stage_built(runner, graphics, resources, dll_dirs, profile_path, root, *, licenses=None):
+def stage_built(runner, graphics, resources, dll_dirs, profile_path, root, *, licenses=None, package_build_id=None):
     profile = runtime_profile(read_json(profile_path))
     rows = {EXE: runner, GS_DLL: graphics, STARTER: Path(__file__).resolve()}
     for directory in dll_dirs:
@@ -300,10 +300,12 @@ def stage_built(runner, graphics, resources, dll_dirs, profile_path, root, *, li
     check_media_link(rows, runner)
     check_engine_pins({name: {"sha256": sha256(rows[name])} for name in MADD_PINS if name in rows}, runner)
     check_source_dll_receipts(rows)
-    return stage_files(rows, profile, root, runtime_only=True)
+    return stage_files(rows, profile, root, runtime_only=True, package_build_id=package_build_id)
 
 
-def stage_files(rows, profile, root, runtime_only):
+def stage_files(rows, profile, root, runtime_only, *, package_build_id=None):
+    if package_build_id is not None and not re.fullmatch(r"[a-f0-9]{64}", package_build_id):
+        raise ValueError("Gültige Bau-Paketkennung erwartet.")
     if (profile or {}).get(RAW_CARD_BATCH) == "1":
         rows = {**rows, CARD_VALIDATOR: card_validator_path()}
     check_card_mode(rows, profile, rows[EXE])
@@ -322,6 +324,8 @@ def stage_files(rows, profile, root, runtime_only):
     }
     if profile is not None:
         manifest["runtime_environment"] = profile
+    if package_build_id is not None:
+        manifest["package_build_id"] = package_build_id
     check_engine_pins(entries, package_path(root, EXE))
     write_manifest(root / (RUNTIME_MANIFEST if runtime_only else MANIFEST), manifest)
     if runtime_only:
@@ -351,6 +355,10 @@ def package_manifest(root, name):
     manifest = read_json(package_path(root, name))
     if manifest["version"] != 1 or manifest["region"] != "SCES-53642":
         raise ValueError("Manifest für Windows mit SCES-53642 erwartet.")
+    if "package_build_id" in manifest:
+        build_id = manifest["package_build_id"]
+        if not isinstance(build_id, str) or not re.fullmatch(r"[a-f0-9]{64}", build_id):
+            raise ValueError("Ungültige Bau-Paketkennung im Manifest.")
     return manifest
 
 
@@ -389,7 +397,7 @@ def verified_runtime_manifest(root):
     return dict(manifest, runtime_environment=profile)
 
 
-def attach_disc(runtime_root, root):
+def attach_disc(runtime_root, root, *, expected_build_id=None):
     """Add the pinned runtime to a prepared user disc without copying DATA.BIN."""
     runtime_root, root = runtime_root.resolve(), root.resolve()
     disc = package_manifest(root, DISC_MANIFEST)
@@ -402,6 +410,8 @@ def attach_disc(runtime_root, root):
             raise FileExistsError(path)
 
     runtime = verified_runtime_manifest(runtime_root)
+    if expected_build_id is not None and runtime.get("package_build_id") != expected_build_id:
+        raise ValueError("Die Laufzeitvorlage gehört zu einem anderen Baupaket.")
     runtime_files = runtime["files"]
     if PLAYER_EXE in runtime_files:
         raise ValueError("Die Laufzeitvorlage enthält bereits eine Spielanwendung.")
@@ -419,8 +429,11 @@ def attach_disc(runtime_root, root):
         package_path(staged, EXE).rename(package_path(staged, PLAYER_EXE))
         check_crt(staged)
         verify_files(root, disc_files)
-        write_manifest(staged / MANIFEST, dict(version=1, region="SCES-53642", files=files,
-                                               runtime_environment=runtime["runtime_environment"]))
+        manifest = dict(version=1, region="SCES-53642", files=files,
+                        runtime_environment=runtime["runtime_environment"])
+        if "package_build_id" in runtime:
+            manifest["package_build_id"] = runtime["package_build_id"]
+        write_manifest(staged / MANIFEST, manifest)
         for name in ("runtime", STARTER, MANIFEST):
             (staged / name).rename(root / name)
     return len(files)
@@ -799,7 +812,7 @@ def card_validator_path():
     here = Path(__file__).resolve().parent
     if (here / MANIFEST).is_file() or (here / RUNTIME_MANIFEST).is_file():
         return package_path(here, CARD_VALIDATOR)
-    return here / "recomp/memory_card/card_fs.py"
+    return here / "recomp_feasibility_codex/save_phase1_claude1/card_fs.py"
 
 
 def card_slot_summary(data, validator=None):
@@ -938,7 +951,7 @@ def repository_guest_lock():
     location = Path(__file__).resolve().parent
     if (location / MANIFEST).is_file():
         return nullcontext()
-    path = location / "release/session/windows/guest_start_lock.py"
+    path = location / "recomp_tempo_lead/sol3/manual_start/guest_start_lock.py"
     if not path.is_file():
         return nullcontext()
     spec = importlib.util.spec_from_file_location("ae3_repository_guest_lock", path)
@@ -1136,6 +1149,7 @@ def main(argv=None):
                        help="Ausgabeordner für FFmpeg oder microVU. Für mehrere Ordner wiederholen.")
     built.add_argument("--profile", type=Path, required=True, help="Geprüftes Windows-Startprofil.")
     built.add_argument("--licenses", type=Path, help="Ordner mit den Lizenz- und Herkunftsdateien der Laufzeit.")
+    built.add_argument("--package-build-id", help=argparse.SUPPRESS)
     built.add_argument("--root", type=Path, required=True)
     attach = commands.add_parser("attach-disc", help="Eine Laufzeitvorlage zum lokalen Disc-Import hinzufügen.")
     attach.add_argument("--runtime-root", type=Path, required=True)
@@ -1178,7 +1192,7 @@ def main(argv=None):
             count = stage(args.plan, args.root, runtime_only=args.runtime_only)
         elif args.action == "stage-built":
             count = stage_built(args.runner, args.graphics, args.resources, args.dll_dir, args.profile, args.root,
-                                licenses=args.licenses)
+                                licenses=args.licenses, package_build_id=args.package_build_id)
         elif args.action == "attach-disc":
             count = attach_disc(args.runtime_root, args.root)
         else:

@@ -1,6 +1,6 @@
 #pragma once
 
-// Host gamepad selection for the visible PC session.
+// Host gamepad selection for the visible PC session (CLAUDE2, 03.12.2026).
 // raylib c1ab645c marks a slot ready whenever glfwJoystickPresent() is true,
 // mapped or not. An unmapped HID in a lower GLFW slot would then win the
 // "first available" choice and deliver only neutral state, while the real

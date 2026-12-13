@@ -48,7 +48,7 @@
     "adapted/GSRenderer.cpp": "pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.cpp",
     "adapted/GSRasterizer.cpp": "pcsx2/pcsx2/GS/Renderers/SW/GSRasterizer.cpp"
   },
-  "patch_sha256": "8b74e02c82b76791d56f262fb5691d586605a6cf87a4b670cea3788496ab9876",
+  "patch_sha256": "bc82ac06e47610c776c4c70577ce761d3cd9c4629db793866467f0f0e9ffd422",
   "patched_files": {
     "CMakeLists.txt": "0083b2033d808c15513445177d36fcbd960feba8fae5ff77a3a90049a50495bd",
     "adapted/GSFunctionMap.cpp": "afad35d8c6fd1b0154c179458b72fde8e32753f005349f92593da2bb3295b94a",
@@ -60,9 +60,9 @@
     "exports.def": "7c452bae71f7d91845c7a55ad3ca1e7f80c863c3e0437e8badff4895b24fae12",
     "gs_config.cpp": "a2defba789a4557c0398d5e7bb08b1748db5bc12e4059cf38311d26005c05058",
     "gs_helpers.cpp": "86c5c99b3818535320986813b7d568c359b9b82b7e90b6509b1917d39054463b",
-    "gs_host.cpp": "e69eb97154cb96728cfd2828d6a5ccabc2f0b0883389712e22e17c268701a9ec",
+    "gs_host.cpp": "276307ef7af24daab6ea0cbd9e4821725755e382364e2b92a3de8f2c09539d3a",
     "gs_module_api.h": "5eb876c06ee18c84e59c68a7df21a565ef2df219600eec3782cba6b309e5c85e",
-    "gs_module_v2.cpp": "31b6f6f44d2616b1cc70013f12fb8887e7ba0a86016c82be19cad2e1c170faf7",
+    "gs_module_v2.cpp": "2805d2a419714733d8a9e91960feab3c14a1b260ada49bde9c44d5411836be24",
     "gs_vertex_init.cpp": "dc98601f8e616a6a7fc3a6445e558ba514386e6a654f3ca8ff6fc040aae1f957",
     "overlay/SaveState.h": "c33c6b8eb53b26e58bb2d163f9df7862e46ef9e747bc43d3ff66c021df0f569f",
     "overlay/gs/gs_privileged_snapshot.h": "622f6485901d0cf80b23af7d6576a31f8305bd73f6fe79ad65b6848349dcf723",

@@ -1,4 +1,4 @@
-// Result cache for the VU1 timing replay (12.11.2026; draft, not part of the runtime).
+// Result cache for the VU1 timing replay (CLAUDE1, 12.11.2026; draft, not part of the runtime).
 //
 // Why it is exact: replay() reads start Ready fields only through max(cycle, ready).
 // If every start Ready field (VF/VI/ACC) and efuResourceReady is <= the start

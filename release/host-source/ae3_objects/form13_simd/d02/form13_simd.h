@@ -1,4 +1,4 @@
-// Private building block: the whole VU0 Form13 body (0x88/0xcd0) as one
+// Private building block (CLAUDE1): the whole VU0 Form13 body (0x88/0xcd0) as one
 // SSE2 kernel. Same binary64 arithmetic and rounding as Ps2VuFmacCalculateForm13;
 // the caller keeps Ps2VuForm13Rounding active around the call, exactly as today.
 #pragma once

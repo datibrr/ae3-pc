@@ -1,4 +1,4 @@
-// Build configuration of the microVU shadow diagnostic / adapter.
+// Build configuration of the microVU shadow diagnostic / adapter (CLAUDE2, 12.11.2026).
 // Compile-time only: the guest harness passes no environment. Two builds differ in
 // this file alone. The engine DLL stays local (microVU is GPL-3.0-or-later).
 #pragma once

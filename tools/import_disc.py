@@ -38,7 +38,7 @@ def iso_member_bytes(iso, name):
 
 def read_pal_boot(iso):
     """Read and verify the PAL system file and executable."""
-    from recomp.boot2 import parse_system_cnf
+    from recomp_feasibility_codex.boot2 import parse_system_cnf
 
     system = iso_member_bytes(iso, "SYSTEM.CNF")
     if parse_system_cnf(system) != r"cdrom0:\SCES_536.42;1":
@@ -51,7 +51,7 @@ def read_pal_boot(iso):
 
 def prepare_disc(iso, output, *, additional_bytes=0):
     """Prepare only the six private inputs for the PAL Windows package."""
-    sys.path.insert(0, str(Path(__file__).resolve().with_name("recomp")))
+    sys.path.insert(0, str(Path(__file__).resolve().with_name("recomp_feasibility_codex")))
     from cold_iop import EXPECTED_IOPRP_HASH, prepare_profile
 
     if output.exists() or output.is_symlink():

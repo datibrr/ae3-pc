@@ -1,5 +1,5 @@
 #pragma once
-// Runner-Seite der PATH1-Arena (Arena v2).
+// SOL3 26.11.2026: Runner-Seite der PATH1-Arena (Arena v2, CLAUDE1 79becfa/72abbc5).
 // Der Core übergibt bestätigte Ringbereiche über ps2xGsSubmitPath1Owned und setzt nach dem
 // letzten Paket eines Starts ps2xGsSubmitPath1ReleaseMark. Das Token gilt nur während der
 // synchronen Übergabe genau eines Pakets auf dem Spielthread.

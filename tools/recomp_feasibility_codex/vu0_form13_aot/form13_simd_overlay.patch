@@ -1,0 +1,76 @@
+diff --git a/ps2_vu0_form13.inc b/ps2_vu0_form13.inc
+--- a/ps2_vu0_form13.inc
++++ b/ps2_vu0_form13.inc
+@@ -68,2 +68,12 @@
+     static constexpr Form13Steps kSteps0cd0 = decodeSteps(kWords0cd0, kRegs0cd0);
++    const auto toSimd = [](const Form13Steps &decoded) consteval {
++        std::array<Form13SimdStep, 11> simd{};
++        for (size_t index = 0u; index < simd.size(); ++index)
++            simd[index] = {decoded[index].left, decoded[index].right, decoded[index].broadcast,
++                           decoded[index].target,
++                           decoded[index].operation == Ps2VuForm13Operation::MultiplyAdd};
++        return simd;
++    };
++    static constexpr std::array<Form13SimdStep, 11> kSimd0088 = toSimd(kSteps0088);
++    static constexpr std::array<Form13SimdStep, 11> kSimd0cd0 = toSimd(kSteps0cd0);
+     if (m_unit != Unit::VU0)
+@@ -112,16 +122,16 @@
+         std::memcpy(slots[slot].data(), m_state.vf[regs[slot]], 16);
+-    const auto read = [&](uint32_t reg) -> std::array<uint32_t, 4> {
+-        if (reg == 0u)
+-            return kVf0;
+-        for (uint32_t slot = 0; slot < 4u; ++slot)
+-            if (regs[slot] == reg)
+-                return slots[slot];   // no stall: every read is at or after the writer's ready cycle
+-        std::array<uint32_t, 4> value;
+-        std::memcpy(value.data(), m_state.vf[reg], 16);
+-        return value;
+-    };
+-    std::array<uint32_t, 4> acc;
+-    std::memcpy(acc.data(), m_state.acc, 16);
+-    uint8_t accOverflow = m_state.accOverflow;
+-    uint32_t mac = m_state.mac, status = m_state.status;
++    // Whole body in one SSE2 kernel: same binary64 operations, flags and order
++    // as the step loop (CLAUDE1 vu0_form13_simd, census and edge cases exact).
++    (void)kVf0; // VF0 stays the constant inside the kernel
++    Form13SimdIo simd;
++    for (uint32_t slot = 0; slot < 4u; ++slot)
++    {
++        simd.slots[slot] = slots[slot];
++        simd.regs[slot] = regs[slot];
++    }
++    simd.vf = reinterpret_cast<const uint32_t (*)[4]>(m_state.vf);
++    std::memcpy(simd.acc.data(), m_state.acc, 16);
++    simd.accOverflow = m_state.accOverflow;
++    simd.mac = m_state.mac;
++    simd.status = m_state.status;
+     {
+@@ -130,22 +140,9 @@
+         const Ps2VuForm13Rounding rounding;
+-        for (const auto &step : *steps)
+-        {
+-            Ps2VuFmacState arithmetic;
+-            arithmetic.left = read(step.left);
+-            arithmetic.right.fill(read(step.right)[step.broadcast]);
+-            arithmetic.accumulator = acc;   // ACC forwarded after one cycle
+-            arithmetic.accOverflow = accOverflow;
+-            Ps2VuFmacCalculateForm13(step.operation, step.target == 4u, arithmetic);
+-            // FMAC already packs the same XYZW lane bits. Sticky includes current.
+-            mac = arithmetic.mac;
+-            status = (status & 0xFF0u) | arithmetic.current | (arithmetic.sticky << 6u);
+-            if (step.target == 4u)
+-            {
+-                acc = arithmetic.result;
+-                accOverflow = arithmetic.accOverflow;
+-            }
+-            else
+-                slots[step.target] = arithmetic.result;
+-        }
++        form13SimdBody(steps == &kSteps0088 ? kSimd0088 : kSimd0cd0, simd);
+     }
++    for (uint32_t slot = 0; slot < 4u; ++slot)
++        slots[slot] = simd.slots[slot];
++    const std::array<uint32_t, 4> acc = simd.acc;
++    const uint8_t accOverflow = simd.accOverflow;
++    const uint32_t mac = simd.mac, status = simd.status;
+ 

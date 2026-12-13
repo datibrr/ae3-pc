@@ -56,16 +56,16 @@ STRINGS = {
         "This folder is read-only. Extract the package to a writable folder such as C:\\Games\\AE3, then restart.",
         "Dieser Ordner ist schreibgeschützt. Bitte entpacke das Paket in einen normalen Ordner (zum Beispiel C:\\Spiele\\AE3), nicht nach Programme, und starte neu.",
     ),
-    "ascii_path": (
-        "The build needs an ASCII folder path. Extract the package to a short path such as C:\\Games\\AE3 and try again.",
-        "Der Ordnerpfad enthält Umlaute oder andere Sonderzeichen. Der Bau unterstützt das noch nicht. Bitte entpacke das Paket in einen Ordner mit einfachen Buchstaben (zum Beispiel C:\\Spiele\\AE3) und starte dort neu.",
-    ),
     "long_path": (
         "This path is too long ({length} characters, maximum {limit}). Extract to a shorter path such as C:\\Games\\AE3, then restart.",
         "Der Ordnerpfad ist zu lang ({length} Zeichen, höchstens {limit}). Der Bau würde mittendrin an zu langen Dateipfaden scheitern. Bitte entpacke das Paket in einen kurzen Ordner (zum Beispiel C:\\Spiele\\AE3) und starte dort neu.",
     ),
     "open_failed": ("Could not open", "Öffnen fehlgeschlagen"),
     "folder": ("Choose another folder", "Anderen Ordner verwenden"),
+    "package_mismatch": (
+        "Set up this preview in a new folder. Use the guide to carry over your memory card.",
+        "Richte diese Vorschau in einem neuen Ordner ein. Übernimm deine Speicherkarte nach der Anleitung.",
+    ),
     "close": ("Close", "Schließen"),
     "ready": ("Ready to play", "Das Spiel ist bereit."),
     "resolution": ("Internal resolution", "Interne Auflösung"),
@@ -85,6 +85,10 @@ STRINGS = {
     "resume_text": (
         "Continue with the same ISO or choose another disc image.",
         "Du kannst mit derselben ISO weitermachen oder eine neue auswählen.",
+    ),
+    "update_save": (
+        "The update rebuilds the game from your ISO. Your previous installation and memory card are kept as a backup.",
+        "Das Update baut das Spiel aus deiner ISO neu. Die bisherige Installation samt Speicherkarte bleibt als Sicherung erhalten.",
     ),
     "iso_hint": (
         "Select an ISO of your European disc. It is read locally on your PC.",
@@ -360,7 +364,7 @@ STRINGS = {
 
 GERMAN_GUIDE = r"""Ape Escape 3 PC  /  Kurzanleitung
 
-1. Entpacke das Paket vollständig in einen kurzen, beschreibbaren Ordner ohne Umlaute, z. B. C:\Spiele\AE3. Halte zusätzlich zur ISO mindestens 12 GB frei.
+1. Entpacke das Paket vollständig in einen kurzen, beschreibbaren Ordner, z. B. C:\Spiele\AE3. Halte zusätzlich zur ISO mindestens 12 GB frei.
 
 2. Öffne AE3.cmd, wähle das ISO-Abbild deiner eigenen Europa-Disc (SCES-53642) und die gewünschte Leistung. Bei Bedarf bietet der Launcher die Installation der Microsoft Build Tools und von Git an.
 

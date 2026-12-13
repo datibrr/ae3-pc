@@ -30,8 +30,8 @@ GPL-2.0-or-later wording; they are reproduced verbatim in:
 - [MPEG/libmpeg2 notice](LICENSES/MPEG2_VLC_NOTICE.txt):
   Copyright (C) 2000-2002 Michel Lespinasse;
   Copyright (C) 1999-2000 Aaron Holtzman; modified by Florin for PCSX2.
-- [GNU GPL version 3](../../../../../LICENSE-GPL-3.0.txt) and
-  [GNU LGPL version 3](../../../../../licenses/PCSX2/COPYING.LGPLv3), unchanged license texts.
+- [GNU GPL version 3](LICENSES/COPYING.GPLv3) and
+  [GNU LGPL version 3](LICENSES/COPYING.LGPLv3), unchanged license texts.
 
 Project adaptations move mutable globals into one kernel instance and route
 external bit-buffer, FIFO, control and scheduling operations through a Port.

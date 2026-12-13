@@ -1,0 +1,27 @@
+{
+  "runtime_form13_clean_entry.patch": {
+    "sha256": "36efaa3c47cbb78d3a2f2200d51eebaf71ee7e361d5c4e758a7b575874e47d79",
+    "files": [
+      {
+        "file": "ps2_vu1_core.cpp",
+        "before_sha256": "480d6003a10b55f96e812205f14ecfd0ff166af116aeeb4476d988b62b5501ab",
+        "after_sha256": "7e93e1605260373aa07a8748c07f9b85f2d675d4c27ed724539a14f2f5e8dc7a"
+      },
+      {
+        "file": "ps2_vu0_form13.inc",
+        "before_sha256": "cd4d74dcd494b2c0d95ee2badc14f970b441c93cf82def352c1909a3327704e6",
+        "after_sha256": "3d38bde492f035cbf493e95cef882077a6ef6bf435fed0601be3595251d3afde"
+      }
+    ]
+  },
+  "form13_simd_overlay.patch": {
+    "sha256": "c0c4c7db19942ef6790d9a759da5db65cd7dbecdbd4c4422e00cc582decd6cce",
+    "files": [
+      {
+        "file": "ps2_vu0_form13.inc",
+        "before_sha256": "a5d46e20c8221c5981d2d4f78605be1cb67c44d15288db30ad9e5364b2bbeaae",
+        "after_sha256": "cd4d74dcd494b2c0d95ee2badc14f970b441c93cf82def352c1909a3327704e6"
+      }
+    ]
+  }
+}

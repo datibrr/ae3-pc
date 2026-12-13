@@ -364,22 +364,32 @@ void PS2IopHostAdapter::audioCommand(uint32_t sid,
                                             receive.size);
 }
 
+namespace
+{
+    // Host paths cross the IopHost string interface in UTF-8.
+    std::string hostPathUtf8(const std::filesystem::path &path)
+    {
+        const auto text = path.u8string();
+        return {reinterpret_cast<const char *>(text.data()), text.size()};
+    }
+}
+
 std::string PS2IopHostAdapter::hostPath(ps2x::iop::HostPathKind kind) const
 {
     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
     switch (kind)
     {
     case ps2x::iop::HostPathKind::CdRoot:
-        return paths.cdRoot.string();
+        return hostPathUtf8(paths.cdRoot);
     case ps2x::iop::HostPathKind::CdImage:
-        return paths.cdImage.string();
+        return hostPathUtf8(paths.cdImage);
     case ps2x::iop::HostPathKind::HostRoot:
-        return paths.hostRoot.string();
+        return hostPathUtf8(paths.hostRoot);
     case ps2x::iop::HostPathKind::MemoryCardRoot:
-        return paths.mcRoot.string();
+        return hostPathUtf8(paths.mcRoot);
     case ps2x::iop::HostPathKind::ElfDirectory:
     default:
-        return paths.elfDirectory.string();
+        return hostPathUtf8(paths.elfDirectory);
     }
 }
 
@@ -390,7 +400,7 @@ std::string PS2IopHostAdapter::translateGuestPath(std::string_view path) const
     std::filesystem::path hostPath;
     if (!m_runtime.vfs().resolveHostPath(path, mounts, hostPath))
         return {};
-    return hostPath.string();
+    return hostPathUtf8(hostPath);
 }
 
 uint64_t PS2IopHostAdapter::openHostFile(std::string_view path)
@@ -400,11 +410,19 @@ uint64_t PS2IopHostAdapter::openHostFile(std::string_view path)
         return 0u;
     }
 
-    const std::filesystem::path hostPath{std::string(path)};
+    std::filesystem::path hostPath;
+    try
+    {
+        hostPath = std::filesystem::u8path(path);
+    }
+    catch (const std::filesystem::filesystem_error &)
+    {
+        return 0u;
+    }
 #if defined(_WIN32)
     std::FILE *stream = ::_wfopen(hostPath.c_str(), L"rb");
 #else
-    std::FILE *stream = std::fopen(hostPath.string().c_str(), "rb");
+    std::FILE *stream = std::fopen(hostPath.c_str(), "rb");
 #endif
     if (!stream)
     {

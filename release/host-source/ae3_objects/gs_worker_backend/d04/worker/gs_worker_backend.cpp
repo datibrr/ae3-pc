@@ -853,7 +853,7 @@ void closeGsWorkerBackend(GSRasterBackend &backend)
     else backend.Sync(GSSyncReason::Reset);
 }
 
-// Runner-Hook der PATH1-Arena (ps2_vu1_path1_arena.h);
+// SOL3 26.11.2026: Runner-Hook der PATH1-Arena (ps2_vu1_path1_arena.h, CLAUDE1 72abbc5);
 // ps2xGsSubmitPath1Owned liegt in gs_path1_runner_hooks.cpp (braucht PS2Memory).
 class PS2Memory;
 // Marke hinter dem letzten Paket eines Starts: im Worker-FIFO; ohne Worker sofort (alles synchron verbraucht).

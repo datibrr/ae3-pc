@@ -19,7 +19,7 @@
     "upstream_tree_sha256": "3842b03eb25646f650b2162688925fcfd189d2f632b63ebca9049fe6285c3b8e",
     "admitted_tree_sha256": "4cceb0843bdd6cd94ef50441f7debc1774f1efcfe35e3b2a044fef38a68e3241",
     "manifest": {
-      "path": "tools/recomp/pal_recompiler/manifest.json",
+      "path": "tools/recomp_feasibility_codex/pal_recompiler/manifest.json",
       "sha256": "3e8620cb8728cfce0f31bf31a1b9444c50493ece95530311ad3641ee97757e14"
     },
     "file_count": 296,

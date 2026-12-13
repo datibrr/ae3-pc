@@ -1,0 +1,107 @@
+{
+  "candidate": "vu0_form13_aot",
+  "generator": "make_vu0_form13_aot.py",
+  "generator_sha256": "64f4f7adb1a4bd10c72304deacb0c084f66e226bb9fb958964b734eb4f070e0c",
+  "original_generator_sha256": "e87d3373db87d48bc654721f4d47626d0af831af91b5ff0edbb0a63b0d31b0df",
+  "original_generator_commit": "539cc3c",
+  "inputs": {
+    "aot2_core_sha256": "14fed02268d093ed4b99fe132c42b95f3c738c0ff0b172fc8ec57176b1a647c2",
+    "aot2_core_note": "Ausgabe des portablen make_vu0_matrix_aot2.py (tools/recomp_feasibility_codex/vu0_matrix_aot).",
+    "vu0_code_bytes": 4096,
+    "vu0_code_sha256": "b5d3a44a1aee876df9fb8f91ef54de8962cdc1efc1394a57678e6692a594259a",
+    "block_bytes": 104,
+    "block_sha256": {
+      "0x88": "d10430189cded20402122d110813d00f98704687fe473fd8421554aa7484df59",
+      "0xcd0": "f0fffd44a9957f2f22eb5c0c5e39fcd65fb214f38c69390f7879ac82951f3ef0"
+    }
+  },
+  "outputs": {
+    "core_sha256": "2db0489e942c0d32a8ba145455a426328ac53d3dc84f5d21cd5cf79c1048aa7b",
+    "include_sha256": "6a4a7a619990075baf5d88518d07343a483816f13c2269f0576b9423552b09cd",
+    "patch_sha256": "172b4c04826ae11232d299a0360904a2489f7e3739816d82cf38b5607db2c2a9"
+  },
+  "native": {
+    "core_object_sha256": "98e67eea94fec52e7a965962b2d87043f4ee891a40f674bb3a6ca40332e4fedf",
+    "config_sha256": "2ac106b6ff80600350efc0d6abc1e60a5d975b5672ed4d5e812f9bebc5680de4",
+    "aot2_real_matrix_cases_unchanged": 12,
+    "form13_synthetic_fixtures": 14,
+    "form13_synthetic_runs": 26,
+    "form13_cases": [
+      "pos acc0/acc15",
+      "Budget 15 (Treffer)",
+      "Budget 14 (Ablehnung)",
+      "E255",
+      "fwd_88 (Matrixblock, dann 0x88 ohne reset, C>0)",
+      "dirtyVF0 (nicht laufzeiterreichbar)"
+    ],
+    "owner_prefix_cases": 35,
+    "owner_actual_calls": 8,
+    "owner_memory_checks_per_core": 14,
+    "owner_lifecycle_checks": 23,
+    "owner_foreign_write_assertions": 9
+  },
+  "component_timing": {
+    "scope": "Warm execute() only; reset/context copies and whole frames excluded; synthetisch neu gestartete Eingänge.",
+    "order": [
+      "reference",
+      "candidate",
+      "candidate",
+      "reference"
+    ],
+    "inputs": 2,
+    "warmup_per_phase": 100,
+    "measured_per_phase": 500,
+    "observed_median_ratios_exclusive": [
+      2.0,
+      2.05
+    ],
+    "observed_median_ratios_first_possibly_not_exclusive": [
+      2.05,
+      2.1
+    ],
+    "clock_resolution_ns": 100,
+    "whole_frame_gain_claimed": false
+  },
+  "local_evidence": {
+    "original_source": {
+      "path": "local/worktrees/claude-tempo-vu/local/tmp/vu0_form13_aot1/receipt.json",
+      "sha256": "a408aeb099cab7312ca48db9e88fff3aa7cd38b19b6d56a8e02c3d2cf60a6f73"
+    },
+    "source_review": {
+      "path": "local/worktrees/m0-costs/local/tmp/codex_resume_20261112_shadow_gate/source_audit/vu0_form13_review1/report.json",
+      "sha256": "fef3fd9ba8042893d70a4fd5d8555dccc1877592be2b24e5d283fcbefc1a4d12"
+    },
+    "core_build": {
+      "path": "local/worktrees/claude-tempo-vu/local/tmp/vu0_form13_core1/report.json",
+      "sha256": "2b037591c3490e64d0c28acd1a5658102e09789ca0f740c30dab9574987090cd"
+    },
+    "synthetic_fixtures": {
+      "path": "local/worktrees/claude-tempo-lead/local/tmp/sol3_vu0_form13_fixtures1/fixtures.json",
+      "sha256": "67c40c4df75984bb539c7f3b8397dd18a0777cfbf9a01e8d69eed3fb19cb0732"
+    },
+    "vu0_native_gate": {
+      "path": "local/worktrees/claude-tempo-lead/local/tmp/sol3_vu0_form13_gate1/report.json",
+      "sha256": "88a1380854a67cd2b9c2cf4aac1345852197f5945e64ad9ad307eb651e013079"
+    },
+    "abba_exclusive": {
+      "path": "local/worktrees/claude-tempo-lead/local/tmp/sol3_vu0_form13_abba2/report.json",
+      "sha256": "854b6684692aeac590a03d32261b40968db9e7ce61c224f4d362623a140c894a"
+    },
+    "owner_regression": {
+      "path": "local/worktrees/m0-vu-state/local/tmp/codex_form13_owner_gates1/DELIVERY.json",
+      "sha256": "4186ee321be3f95f88e9f06d4986b868224fa4714dc088e8b0db420e745f7a6f"
+    },
+    "portable_source_reproduction": {
+      "path": "local/worktrees/claude-tempo-vu/local/tmp/vu0_form13_portable_check1/report.json",
+      "sha256": "e66ac559cb811246046789738215e85ae379f2943e7d857a6d3ad11539d435db"
+    }
+  },
+  "live_short_full_gate_claimed": false,
+  "limits": [
+    "Exakter AOT2-Core und exaktes lokales VU0-Image; kein allgemeiner VU0-Compiler.",
+    "Alle Form13-Eintritte im nativen Gate sind synthetisch neu gestartet (echte Start-0-Vorzustände); beobachtete 0x88/0xcd0-Eintritte gibt es nicht.",
+    "Keine Häufigkeitsaussage: statisch zwei EE-Aufrufstellen für 0x88, eine für 0xcd0.",
+    "Wiederholtes execute deckt C>0 mit auf 0 zurückgesetzter Schreibsequenz ab; S0>0 nicht nativ geprüft.",
+    "Die portable Fassung wurde per Quellreproduktion und Negativeingaben geprüft, nicht durch einen weiteren nativen Build."
+  ]
+}

@@ -1,3 +1,4 @@
+#include "ae3_achievements.h"
 #define PS2X_RESEARCH_D1_VU_REGISTER_BOUNDARIES 1
 #include "ps2_runtime.h"
 #include "gs_transfer_binding.h"
@@ -138,7 +139,7 @@ __declspec(noinline) static void recordG4Observation(const void *owner, const ch
             const auto &host = PS2Runtime::getIoPaths().hostRoot;
             if (!host.is_absolute() || host.filename() != "host")
                 return;
-            recorder.directory = host.parent_path() / "g4_trace";
+            recorder.directory = host.parent_path() / "g4_sol2";
             if (afterLoops != 0u)
                 return; // No trace files or blob work before the requested edge.
         }
@@ -216,7 +217,7 @@ __declspec(noinline) static void recordG4Observation(const void *owner, const ch
     catch (...)
     {
         recorder.failed.store(true, std::memory_order_relaxed);
-        std::fprintf(stderr, "[g4-trace] diagnostic disabled after output failure; no device result substituted\n");
+        std::fprintf(stderr, "[g4-sol2] diagnostic disabled after output failure; no device result substituted\n");
     }
 }
 #endif
@@ -278,7 +279,7 @@ bool useDirectScratchpad(PS2Runtime *runtime, uint32_t address, uint32_t alignme
 }
 }
 
-// Runtime-only experiment for the FUN_003ba568 inner loop. Both switches are
+// Runtime-only experiment for the FUN_003ba568 inner loop (CLAUDE2, 03.12.2026). Both switches are
 // resolved once and default to off; off leaves every path byte-for-byte as before.
 #include "form13_simd.h"
 #include "ps2_vu_fmac.h"
@@ -593,7 +594,7 @@ struct Ae3LabTicket
     Ae3LabProvider owner{};
 };
 
-namespace vu1_bbox_trace {
+namespace sol2_bbox772 {
 // Fieldwise wire representation, not a dump of C++ padding or float text.
 using StateWords = std::array<uint32_t,169>;
 inline StateWords copyState(const VU1State& s) noexcept {
@@ -644,7 +645,7 @@ inline std::optional<uint32_t> copyClassification(const uint8_t* ram,uint32_t by
     uint32_t value;std::memcpy(&value,ram+slot,4);
     return value; // Preserve even an unexpected raw word; never substitute classification 0.
 }
-} // namespace vu1_bbox_trace
+} // namespace sol2_bbox772
 
 // Requires the existing admitted Ae3LabTicket; never discovers another owner.
 bool ae3BBoxEnabled() noexcept
@@ -669,7 +670,7 @@ struct Ae3BBoxRecorder
     uint64_t boot = 0u;
     unsigned calls[3]{}, classifications = 0u;
     bool inFlight = false;
-    vu1_bbox_trace::Sample sample{};
+    sol2_bbox772::Sample sample{};
 };
 thread_local Ae3BBoxRecorder ae3BBoxRecorder;
 
@@ -677,7 +678,7 @@ void ae3BBoxHex(std::FILE *file, const uint8_t *bytes, size_t size) noexcept
 {
     for (size_t i = 0u; i < size; ++i) std::fprintf(file, "%02x", static_cast<unsigned>(bytes[i]));
 }
-void ae3BBoxWords(std::FILE *file, const vu1_bbox_trace::StateWords &words) noexcept
+void ae3BBoxWords(std::FILE *file, const sol2_bbox772::StateWords &words) noexcept
 {
     std::fputc('[', file);
     for (size_t i = 0u; i < words.size(); ++i)
@@ -720,7 +721,7 @@ struct Ae3BBoxBinding
     }
 
     void write(const char *phase, int kind, unsigned attempt,
-               const vu1_bbox_trace::Sample *sample, std::optional<uint32_t> classification = {}) const noexcept
+               const sol2_bbox772::Sample *sample, std::optional<uint32_t> classification = {}) const noexcept
     {
         std::FILE *file = nullptr;
         try
@@ -777,7 +778,7 @@ struct Ae3BBoxBinding
     {
         finished = true;
         if (!ticket || ae3BBoxRecorder.classifications >= 2u) return;
-        const auto value = vu1_bbox_trace::copyClassification(ticket->ram, PS2_RAM_SIZE, ticket->sp, restoredSp, live, returned);
+        const auto value = sol2_bbox772::copyClassification(ticket->ram, PS2_RAM_SIZE, ticket->sp, restoredSp, live, returned);
         write(value ? "classification_return" : "classification_unknown", -1, ++ae3BBoxRecorder.classifications, nullptr, value);
     }
     ~Ae3BBoxBinding() noexcept
@@ -817,14 +818,14 @@ struct Ae3BBoxMicroScope
     {
         if (!binding) return;
         auto &sample = ae3BBoxRecorder.sample;
-        vu1_bbox_trace::copyBefore(sample,sample.eePc,sample.startByte,code,data,generation,state);
+        sol2_bbox772::copyBefore(sample,sample.eePc,sample.startByte,code,data,generation,state);
     }
     void after(const VU1State &state, const R5900Context *ctx, VU1Interpreter::StopReason reason) noexcept
     {
         if (!binding) return;
         finished = true;
         auto &s = ae3BBoxRecorder;
-        vu1_bbox_trace::copyAfter(s.sample,state,*ctx,reason);
+        sol2_bbox772::copyAfter(s.sample,state,*ctx,reason);
         binding->write(s.sample.afterKnown ? "micro_return" : "micro_unknown",kind,attempt,&s.sample);
         s.inFlight = false;
     }
@@ -2028,7 +2029,7 @@ namespace
 
     thread_local DispatchHistory g_dispatchHistory;
 
-    bool computeFileCrc32(const std::string &path, uint32_t &crcOut)
+    bool computeFileCrc32(const std::filesystem::path &path, uint32_t &crcOut)
     {
         std::ifstream file(path, std::ios::binary);
         if (!file.is_open())
@@ -4206,14 +4207,47 @@ bool PS2Runtime::initialize(const char *title)
     return false;
 }
 
+namespace
+{
+    std::string nativePathText(const std::filesystem::path &path)
+    {
+        const auto utf8 = path.u8string();
+        return {reinterpret_cast<const char *>(utf8.data()), utf8.size()};
+    }
+
+    void configureNativeElfPaths(const std::filesystem::path &elfPath)
+    {
+        PS2Runtime::IoPaths paths = runtimeIoPaths();
+        paths.elfPath = normalizeAbsolutePath(elfPath);
+        if (!paths.elfPath.empty())
+        {
+            paths.elfDirectory = paths.elfPath.parent_path();
+        }
+
+        if (!paths.elfDirectory.empty())
+        {
+            paths.hostRoot = paths.elfDirectory;
+            paths.cdRoot = paths.elfDirectory;
+            paths.mcRoot = paths.elfDirectory / "mc0";
+        }
+
+        PS2Runtime::setIoPaths(paths);
+    }
+}
+
 bool PS2Runtime::loadELF(const std::string &elfPath)
 {
-    configureIoPathsFromElf(elfPath);
+    return loadElfPath(std::filesystem::path(elfPath));
+}
+
+bool PS2Runtime::loadElfPath(const std::filesystem::path &elfPath)
+{
+    configureNativeElfPaths(elfPath);
 
     std::ifstream file(elfPath, std::ios::binary);
     if (!file)
     {
-        std::cerr << "Failed to open ELF file: " << elfPath << std::endl;
+        std::cerr << "Failed to open ELF file: " << nativePathText(elfPath) << std::endl;
         return false;
     }
 
@@ -4221,7 +4255,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
     const std::streamoff fileSize = file.tellg();
     if (fileSize < static_cast<std::streamoff>(sizeof(ElfHeader)))
     {
-        std::cerr << "ELF file is too small: " << elfPath << std::endl;
+        std::cerr << "ELF file is too small: " << nativePathText(elfPath) << std::endl;
         return false;
     }
     file.seekg(0, std::ios::beg);
@@ -4229,7 +4263,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
     ElfHeader header{};
     if (!file.read(reinterpret_cast<char *>(&header), sizeof(header)))
     {
-        std::cerr << "Failed to read ELF header from: " << elfPath << std::endl;
+        std::cerr << "Failed to read ELF header from: " << nativePathText(elfPath) << std::endl;
         return false;
     }
 
@@ -4426,7 +4460,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
     }
 
     LoadedModule module;
-    module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+    module.name = nativePathText(elfPath.filename());
     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
     module.active = true;
@@ -4437,7 +4471,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
     const bool elfCrc32Valid = computeFileCrc32(elfPath, elfCrc32);
     if (!elfCrc32Valid)
     {
-        std::cerr << "[ps2xIOP] failed to compute ELF CRC32 for '" << elfPath << "'" << std::endl;
+        std::cerr << "[ps2xIOP] failed to compute ELF CRC32 for '" << nativePathText(elfPath) << "'" << std::endl;
     }
     ps2x::iop::GameIdentity identity;
     identity.elfName = module.name;
@@ -4453,7 +4487,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
     m_iopSubsystem->reset();
 
     ps2_game_overrides::applyMatching(*this,
-                                      elfPath,
+                                      module.name,
                                       m_cpuContext.pc,
                                       elfCrc32,
                                       elfCrc32Valid);
@@ -4508,23 +4542,8 @@ void PS2Runtime::setIoPaths(const IoPaths &paths)
 
 void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
 {
-    IoPaths paths = runtimeIoPaths();
-    paths.elfPath = normalizeAbsolutePath(std::filesystem::path(elfPath));
-    if (!paths.elfPath.empty())
-    {
-        paths.elfDirectory = paths.elfPath.parent_path();
-    }
-
-    if (!paths.elfDirectory.empty())
-    {
-        paths.hostRoot = paths.elfDirectory;
-        paths.cdRoot = paths.elfDirectory;
-        paths.mcRoot = paths.elfDirectory / "mc0";
-    }
-
-    setIoPaths(paths);
+    configureNativeElfPaths(std::filesystem::path(elfPath));
 }
-
 namespace
 {
     bool generatedFunctionTableSlot(uint32_t address, uint32_t &slot)
@@ -6115,6 +6134,15 @@ bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
                                  diagnostic.threadId, diagnostic.loopSp,
                                  m_eeScheduler->currentVSyncTick());
         }
+        if (ae3AchievementsEnabled() && diagnostic.boot != 0u &&
+            diagnostic.runtime == this && diagnostic.context == ctx &&
+            diagnostic.rdram == m_memory.getRDRAM() &&
+            diagnostic.threadId == m_eeScheduler->currentThreadId() &&
+            diagnostic.loopSp == GPR_U32(ctx, 29))
+        {
+            const auto state = readAe3PlayerSample(diagnostic.rdram);
+            ae3AchievementFrame(diagnostic.rdram, state[PlayerKnown] != 0);
+        }
         if (ae3PlayerTraceEnabled() && diagnostic.boot != 0u &&
             diagnostic.runtime == this && diagnostic.context == ctx &&
             diagnostic.rdram == m_memory.getRDRAM() &&
@@ -6332,7 +6360,7 @@ void PS2Runtime::run()
     uint32_t elfCrc32 = 0u;
     const auto &elfPath = getIoPaths().elfPath;
     const bool followGuestAspect = ps2x::timing::kGuestPal50Hz && elfPath.filename() == "SCES_536.42" &&
-                                 computeFileCrc32(elfPath.string(), elfCrc32) && elfCrc32 == AE3_PAL_ELF_CRC32;
+                                 computeFileCrc32(elfPath, elfCrc32) && elfCrc32 == AE3_PAL_ELF_CRC32;
     ae3::host::FrameAspectHistory frameAspectHistory;
     ae3::presentation::FrameGenerator generator;
     ae3::host::FieldPause fieldPause;

@@ -1,0 +1,329 @@
+--- a/research_main.cpp
++++ b/research_main.cpp
+@@ -6,6 +6,9 @@
+ #include "ps2_runtime.h"
+ #include "runtime/ee_scheduler.h"
+ #include "raylib.h"
++#define GLFW_INCLUDE_NONE
++#include "external/glfw/include/GLFW/glfw3.h"
++#undef GLFW_INCLUDE_NONE
+ #if defined(PS2X_RESEARCH_BOOT2_ARGUMENT) && PS2X_RESEARCH_BOOT2_ARGUMENT
+ #include "boot2_argument.h"
+ #endif
+@@ -32,6 +35,10 @@
+ #include <string>
+ #include <thread>
+ 
++#ifdef _WIN32
++#include <vector>
++#endif
++
+ #if !defined(PS2X_STRICT_UNIMPLEMENTED) || PS2X_STRICT_UNIMPLEMENTED != 1
+ #error Research runner requires PS2X_STRICT_UNIMPLEMENTED=1 on runtime and IOP too
+ #endif
+@@ -48,6 +55,33 @@
+     namespace fs = std::filesystem;
+     using Clock = std::chrono::steady_clock;
+ 
++    // Bei explizit begrenzten manuellen Sitzungen weiterhin maximal drei Stunden.
++    constexpr uint64_t manualVisibleMaximumBudgetMs = 10800000u;
++
++    bool envFlag(const char *name) noexcept
++    {
++        const char *value = std::getenv(name);
++        return value && value[0] == '1' && value[1] == '\0';
++    }
++
++    bool researchManualVisibleSession() noexcept
++    {
++        return envFlag("PS2X_RESEARCH_MANUAL_VISIBLE_SESSION") && !envFlag("PS2X_RESEARCH_TEMPO_SESSION")
++            && !envFlag("PS2X_RESEARCH_NATIVE_MODULES");
++    }
++
++    uint64_t researchMaximumBudgetMs() noexcept
++    {
++#if defined(PS2X_RESEARCH_TEMPO_SESSION) && PS2X_RESEARCH_TEMPO_SESSION
++        const char *tempoSession = std::getenv("PS2X_RESEARCH_TEMPO_SESSION");
++        if (tempoSession && tempoSession[0] == '1' && tempoSession[1] == '\0')
++            return 7200000u;
++#endif
++        const char *nativeModules = std::getenv("PS2X_RESEARCH_NATIVE_MODULES");
++        return nativeModules && nativeModules[0] == '1' && nativeModules[1] == '\0'
++            ? 3600000u : 600000u;
++    }
++
+     std::string jsonString(const std::string &value)
+     {
+         static constexpr char hex[] = "0123456789abcdef";
+@@ -66,6 +100,50 @@
+                 result += static_cast<char>(character);
+         }
+         return result + '"';
++    }
++
++    std::string listControllers()
++    {
++        const char *description = nullptr;
++        if (glfwInit() != GLFW_TRUE)
++        {
++            glfwGetError(&description);
++            throw std::runtime_error(description ? description : "GLFW initialization failed");
++        }
++        struct GlfwCleanup
++        {
++            ~GlfwCleanup() { glfwTerminate(); }
++        } glfwCleanup;
++
++        std::string result = "[";
++        // raylib polls the same first four GLFW joystick IDs in the live session.
++        for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_4; ++id)
++        {
++            if (glfwJoystickPresent(id) != GLFW_TRUE)
++                continue;
++            const char *name = glfwGetJoystickName(id);
++            if (!name)
++                continue;
++            // Each GLFW query polls for unplugged devices and can invalidate strings.
++            const std::string encodedName = jsonString(name);
++            const char *guid = glfwGetJoystickGUID(id);
++            if (!guid)
++                continue;
++            const std::string encodedGuid = jsonString(guid);
++            const bool mapped = glfwJoystickIsGamepad(id) == GLFW_TRUE;
++            if (glfwJoystickPresent(id) != GLFW_TRUE)
++                continue;
++
++            if (result.size() > 1)
++                result += ',';
++            result += "{\"slot\":" + std::to_string(id - GLFW_JOYSTICK_1 + 1) +
++                      ",\"name\":" + encodedName + ",\"guid\":" + encodedGuid +
++                      ",\"mapped\":" + (mapped ? "true" : "false") + '}';
++        }
++        // The first presence query also initializes the joystick backend.
++        if (glfwGetError(&description) != GLFW_NO_ERROR)
++            throw std::runtime_error(description ? description : "GLFW controller enumeration failed");
++        return result + ']';
+     }
+ 
+     std::string pathText(const fs::path &path)
+@@ -98,16 +176,18 @@
+         std::string coldIopModule; // explizites Disc-FILEIO0212-Profil, kein ROM-Ersatz
+         bool coldIopCdvd = false;
+         bool visible = false; // Explicit diagnostic opt-in; default remains hidden.
++        bool noTimeLimit = false;
+     };
+ 
+     Options options(int argc, char **argv)
+     {
+         Options result;
+-        // Native research modules may wait for a bounded external compilation.
+-        // The ordinary strict runner retains its ten-minute ceiling.
+-        const char *nativeModules = std::getenv("PS2X_RESEARCH_NATIVE_MODULES");
+-        const uint64_t maximumBudgetMs = nativeModules && std::string(nativeModules) == "1"
+-            ? 3600000u : 600000u;
++        // Longer M0 budgets require the source-gated compiled feature and
++        // an explicit session request; no NativeModules/Warm opt-in is added.
++        const uint64_t maximumBudgetMs = researchMaximumBudgetMs();
++        const bool manualSession = researchManualVisibleSession();
++        const uint64_t acceptedBudgetMs = manualSession ? std::max(maximumBudgetMs, manualVisibleMaximumBudgetMs)
++                                                        : maximumBudgetMs;
+         std::set<std::string> seen;
+         for (int index = 1; index < argc; ++index)
+         {
+@@ -119,6 +199,11 @@
+                 if (seen.contains(key == "--visible" ? "--hidden" : "--visible"))
+                     throw std::runtime_error("--visible and --hidden are mutually exclusive");
+                 result.visible = key == "--visible";
++                continue;
++            }
++            if (key == "--no-time-limit")
++            {
++                result.noTimeLimit = true;
+                 continue;
+             }
+ #if defined(PS2X_RESEARCH_COLD_IOP_CDVD) && PS2X_RESEARCH_COLD_IOP_CDVD
+@@ -161,8 +246,8 @@
+             if (key == "--budget-ms")
+             {
+                 const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result.budgetMs);
+-                if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || result.budgetMs == 0 || result.budgetMs > maximumBudgetMs)
+-                    throw std::runtime_error("--budget-ms must be an integer from 1 to " + std::to_string(maximumBudgetMs));
++                if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || result.budgetMs == 0 || result.budgetMs > acceptedBudgetMs)
++                    throw std::runtime_error("--budget-ms must be an integer from 1 to " + std::to_string(acceptedBudgetMs));
+             }
+             else
+             {
+@@ -175,8 +260,15 @@
+                 else result.report = path;
+             }
+         }
+-        if (result.elf.empty() || result.cdRoot.empty() || result.sandbox.empty() || result.report.empty() || result.budgetMs == 0)
+-            throw std::runtime_error("Required: --elf --cd-root --sandbox --report --budget-ms [--hidden | --visible]");
++        if (result.elf.empty() || result.cdRoot.empty() || result.sandbox.empty() || result.report.empty())
++            throw std::runtime_error("Required: --elf --cd-root --sandbox --report");
++        if ((result.budgetMs != 0) == result.noTimeLimit)
++            throw std::runtime_error("Specify exactly one of --budget-ms or --no-time-limit");
++        if (result.noTimeLimit && (!manualSession || !result.visible))
++            throw std::runtime_error("--no-time-limit requires PS2X_RESEARCH_MANUAL_VISIBLE_SESSION=1 with --visible");
++        if (result.budgetMs > maximumBudgetMs && !result.visible)
++            throw std::runtime_error("--budget-ms above " + std::to_string(maximumBudgetMs) +
++                                     " requires PS2X_RESEARCH_MANUAL_VISIBLE_SESSION=1 with --visible");
+         result.elf = fs::canonical(result.elf);
+         result.cdRoot = fs::canonical(result.cdRoot);
+         result.sandbox = fs::canonical(result.sandbox);
+@@ -260,6 +352,13 @@
+             throw std::runtime_error("Runtime did not retain the explicit private writable mounts");
+     }
+ 
++    // Called only after run() and the joined timer returned without exception.
++    // A completed M0 diagnostic session does not establish gameplay success.
++    constexpr int classifyResearchReturn(bool expired, bool tempoSessionComplete) noexcept
++    {
++        return expired ? 124 : tempoSessionComplete ? 0 : 72;
++    }
++
+     void telemetry(PS2Runtime &runtime, Report &report, const std::string &event, const std::string &fields)
+     {
+         // snapshot() returns a mutex-protected cached publication. Its PC and
+@@ -280,13 +379,44 @@
+     }
+ }
+ 
++#ifdef _WIN32
++static int runMain(int argc, char **argv)
++#else
+ int main(int argc, char **argv)
++#endif
+ {
++    if (argc > 1 && std::string(argv[1]) == "--list-controllers")
++    {
++        if (argc != 2)
++        {
++            std::cerr << "--list-controllers takes no other arguments\n";
++            return 2;
++        }
++        try
++        {
++            const std::string controllers = listControllers();
++            if (!(std::cout << controllers << '\n' << std::flush))
++                throw std::runtime_error("could not write controller list");
++            return 0;
++        }
++        catch (const std::exception &error)
++        {
++            std::cerr << "--list-controllers: " << error.what() << '\n';
++            return 2;
++        }
++    }
+     if (argc == 2 && std::string(argv[1]) == "--help")
+     {
+         std::cout << "--elf <private absolute ELF> --cd-root <absolute read source> --sandbox <prepared private write-root> "
+-                     "--budget-ms <1..600000; native-module research up to 3600000> --report <new absolute JSONL below sandbox> [--hidden | --visible]\n"
+-                     "Cards: sandbox/mc0; host: sandbox/host. Budget is cooperative; parent must enforce a hard deadline.\n";
++                     "--budget-ms <1..600000; native-module research up to 3600000"
++                     "; visible MANUAL_VISIBLE_SESSION=1 up to 10800000"
++#if defined(PS2X_RESEARCH_TEMPO_SESSION) && PS2X_RESEARCH_TEMPO_SESSION
++                     "; sealed TEMPO_SESSION=1 up to 7200000"
++#endif
++                     "> | --no-time-limit (visible manual sessions)"
++                     " --report <new absolute JSONL below sandbox> [--hidden | --visible]\n"
++                     "Cards: sandbox/mc0; host: sandbox/host. For a budget, the parent enforces the hard deadline.\n"
++                     "--list-controllers: list host controllers as UTF-8 JSON. Run this option by itself.\n";
+         return 0;
+     }
+     std::unique_ptr<Report> report;
+@@ -306,14 +436,14 @@
+         // Parent must protect the CD source and audit NativeHost path access.
+         report->event("prepared", "\"elf\":" + jsonString(pathText(input.elf)) + ",\"cd_root\":" + jsonString(pathText(input.cdRoot)) +
+                       ",\"host_root\":" + jsonString(pathText(input.hostRoot)) + ",\"mc_root\":" + jsonString(pathText(input.mcRoot)) +
+-                      ",\"budget_ms\":" + std::to_string(input.budgetMs) +
++                      ",\"budget_ms\":" + (input.noTimeLimit ? "null" : std::to_string(input.budgetMs)) +
+                       ",\"budget_scope\":\"run_only\",\"hard_timeout_enforced\":false,\"hidden\":" +
+                       std::string(input.visible ? "false" : "true") + ",\"boot_success\":false"
+                       ",\"runner_enforces_cd_read_only\":false,\"runner_enforces_os_sandbox\":false");
+         stage = "initialize";
+         runtime = std::make_unique<PS2Runtime>();
+         runtime->setMissingFunctionPolicy(PS2Runtime::MissingFunctionPolicy::Stop);
+-        if (!runtime->initialize("Ape Escape 3 | bounded runtime research"))
++        if (!runtime->initialize("Ape Escape 3 PC"))
+             throw std::runtime_error("Runtime initialize returned false");
+         initialized = true;
+         if (!IsWindowReady() || !IsWindowState(FLAG_WINDOW_HIDDEN))
+@@ -327,7 +457,7 @@
+         }
+         stage = "load_elf";
+         bool loaded = false;
+-        try { loaded = runtime->loadELF(input.elf.string()); }
++        try { loaded = runtime->loadElfPath(input.elf); }
+         catch (...) { mountPrivatePaths(input); throw; }
+         // loadELF unconditionally resets hostRoot/cdRoot/mcRoot from the ELF.
+         // Restore and verify the explicit private mounts before any run().
+@@ -368,6 +498,9 @@
+         );
+         stage = "run";
+         std::exception_ptr timerFailure;
++        if (input.noTimeLimit)
++            runtime->run();
++        else
+         {
+             std::jthread timer([&](std::stop_token stop)
+                               {
+@@ -400,12 +533,21 @@
+         }
+         if (timerFailure) std::rethrow_exception(timerFailure);
+         const bool expired = budgetExpired.load(std::memory_order_acquire);
+-        const int exitCode = expired ? 124 : 72;
+-        telemetry(*runtime, *report, "finished", "\"status\":" + jsonString(expired ? "budget_observed_stop" : "runtime_return_unclassified") +
++#if defined(PS2X_RESEARCH_TEMPO_SESSION) && PS2X_RESEARCH_TEMPO_SESSION
++        constexpr bool tempoSessionFeature = true;
++        const bool tempoSessionComplete = runtime->researchTempoSessionCompleted();
++#else
++        constexpr bool tempoSessionFeature = false;
++        constexpr bool tempoSessionComplete = false;
++#endif
++        const int exitCode = classifyResearchReturn(expired, tempoSessionComplete);
++        telemetry(*runtime, *report, "finished", "\"status\":" + jsonString(expired ? "budget_observed_stop" :
++                  tempoSessionComplete ? "tempo_session_completed_stop" : "runtime_return_unclassified") +
+                   ",\"budget_expired\":" + (expired ? "true" : "false") + ",\"exit_code\":" + std::to_string(exitCode) +
++                  ",\"research_tempo_session_v1\":" + (tempoSessionFeature ? "true" : "false") +
++                  ",\"tempo_session_complete\":" + (tempoSessionComplete ? "true" : "false") +
+                   ",\"boot_success\":false,\"hard_timeout_enforced\":false");
+-        // Even a normal run() return proves no success: stock missing-target
+-        // Stop and swallowed thread failures have no public failure query.
++        // Other cooperative returns retain72; exceptions retain the existing catch.
+         return exitCode;
+     }
+     catch (...)
+@@ -425,3 +567,32 @@
+         return exitCode;
+     }
+ }
++
++#ifdef _WIN32
++int wmain(int argc, wchar_t **argv)
++{
++    std::vector<std::string> arguments;
++    try
++    {
++        arguments.reserve(static_cast<size_t>(argc));
++        for (int index = 0; index < argc; ++index)
++        {
++            const auto utf8 = std::filesystem::path(argv[index]).u8string();
++            arguments.emplace_back(reinterpret_cast<const char *>(utf8.data()), utf8.size());
++        }
++    }
++    catch (const std::exception &)
++    {
++        std::fputs("{\"event\":\"runner_failure\",\"stage\":\"arguments\","
++                   "\"error\":\"Cannot convert Windows arguments to UTF-8\","
++                   "\"exit_code\":64,\"boot_success\":false}\n", stderr);
++        return 64;
++    }
++    std::vector<char *> utf8Args;
++    utf8Args.reserve(arguments.size() + 1);
++    for (auto &argument : arguments)
++        utf8Args.push_back(argument.data());
++    utf8Args.push_back(nullptr);
++    return runMain(argc, utf8Args.data());
++}
++#endif

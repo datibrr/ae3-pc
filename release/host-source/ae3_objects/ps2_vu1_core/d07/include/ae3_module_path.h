@@ -1,4 +1,4 @@
-// Resolves a DLL shipped next to the running executable.
+// Resolves a DLL shipped next to the running executable (CLAUDE2, 03.12.2026).
 // The package starter may run from any working directory; _wfopen and
 // LoadLibraryW would otherwise search relative to it. Paths stay UTF-16 for
 // opening and loading, so an install folder outside the ANSI code page works.

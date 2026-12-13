@@ -1,4 +1,4 @@
-// Runner-Hook der PATH1-Arena (Schnittstelle ps2_vu1_path1_arena.h).
+// SOL3 26.11.2026: Runner-Hook der PATH1-Arena (Schnittstelle ps2_vu1_path1_arena.h, CLAUDE1 72abbc5).
 // true: das Paket wurde in Übergabereihenfolge verarbeitet - ungeteilt ohne Kopie vom Raw-GIF-Worker
 // geliehen, geteilt (SIGNAL/FINISH/LABEL/TRXDIR/HWREG/IMAGE) vom Frontend in die bisherigen
 // Kopierfragmente zerlegt. false: nichts verarbeitet (kein Raw-Worker); der Core kopiert dann über

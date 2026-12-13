@@ -1,0 +1,2 @@
+# Keep the bytes pinned by the Windows build recipes.
+* -text

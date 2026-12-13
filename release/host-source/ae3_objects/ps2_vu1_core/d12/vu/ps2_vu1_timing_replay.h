@@ -1,4 +1,4 @@
-// VU1 timing-only replay (draft; not compiled, not part of the runtime).
+// VU1 timing-only replay (CLAUDE1, draft; not compiled, not part of the runtime).
 //
 // Recomputes everything the interpreter's scheduler derives from WHEN pairs are
 // issued, without executing any instruction: issue cycle of every pair, PATH1
@@ -11,7 +11,7 @@
 //
 // The rules mirror VU1Interpreter::calculatePairReadyCycle, markPairWrites,
 // the queue order in run(), queueQ/queueP/queueStore, startXgkick/progressXgkick
-// and the end drain. The diagnostic core
+// and the end drain (docs/VU1_TIMING_CONTRACT_CLAUDE1.md). The diagnostic core
 // make_contract_replay_diagnostic.py checks the same rules against the real
 // interpreter for every game program. check_against_reference.py implements
 // the same rules in Python; on 11.11.2026 it matched the interpreter on all 16

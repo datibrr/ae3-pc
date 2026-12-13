@@ -1,0 +1,41 @@
+--- a/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
++++ b/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
+@@ -125,6 +125,12 @@
+         {
+             writeLe32(destination, value);
+             writeBe32(destination + 4u, value);
++        }
++
++        std::string hostPathUtf8(const std::filesystem::path &path)
++        {
++            const auto text = path.u8string();
++            return {reinterpret_cast<const char *>(text.data()), text.size()};
+         }
+ 
+         std::string isoName(const std::filesystem::path &path, bool directory)
+@@ -723,7 +729,7 @@
+             {
+                 if (node.directory || node.size == 0u)
+                     continue;
+-                const uint64_t handle = host.openHostFile(node.hostPath.string());
++                const uint64_t handle = host.openHostFile(hostPathUtf8(node.hostPath));
+                 if (handle == 0u)
+                     continue;
+                 uint8_t byte = 0u;
+@@ -865,7 +871,7 @@
+             const std::string rootValue = host.hostPath(HostPathKind::CdRoot);
+             if (rootValue.empty())
+                 return false;
+-            const std::filesystem::path rootPath(rootValue);
++            const std::filesystem::path rootPath = std::filesystem::u8path(rootValue);
+             std::error_code error;
+             if (!std::filesystem::is_directory(rootPath, error) || error)
+                 return false;
+@@ -1063,6 +1069,6 @@
+                 return lsn < volumeSectors;
+             }
+             if (node->handle == 0u)
+-                node->handle = host.openHostFile(node->hostPath.string());
++                node->handle = host.openHostFile(hostPathUtf8(node->hostPath));
+             if (node->handle == 0u)
+                 return false;

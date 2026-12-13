@@ -9,7 +9,7 @@
 
 An unofficial native Windows port of *Ape Escape 3*. Play the single-player campaign with a keyboard or controller using **your own European PS2 disc image (SCES-53642)**.
 
-**[Download the Windows beta](https://github.com/datibrr/ae3-pc/releases/tag/v0.1.0-beta.1)** · [Setup](#play-the-windows-beta) · [Known issues](#known-issues) · [Planned features](#planned-features) · [Source code](SOURCE.md)
+**[Download the Windows beta](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.0-beta.1)** · [Setup](#play-the-windows-beta) · [Known issues](#known-issues) · [Planned features](#planned-features) · [Source code](SOURCE.md)
 
 ## Campaign progress
 
@@ -35,10 +35,12 @@ Testing continues for Time Attack, Survival and the three minigames.
 
 ## Play the Windows beta
 
-1. Download **ApeEscape3PC-v0.1.0-beta.1-Windows-x64.zip** from the [release assets](https://github.com/datibrr/ae3-pc/releases/tag/v0.1.0-beta.1). GitHub’s automatic source archives lack the setup tools.
-2. Extract the ZIP to an empty, writable folder such as `C:\Games\AE3`. Keep the full path within 80 characters and use ASCII characters only.
+1. Download **ApeEscape3PC-v0.2.0-beta.1-Windows-x64.zip** from the [release assets](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.0-beta.1). GitHub’s automatic source archives lack the setup tools.
+2. Extract the ZIP to an empty, writable folder such as `C:\Games\AE3`. Keep the full path within 80 Windows path characters. Unicode folder names are supported.
 3. Open **AE3.cmd**, select your PAL ISO and follow the prompts. The first build can take tens of minutes. Use **AE3.cmd** again for future launches.
 4. Open **Display** to choose your target frame rate, then select **Play**.
+
+In [RecompLauncher](https://recomplauncher.com/game/ae3-pc), choose **Play** and select your European PS2 ISO in Easy Setup. See the [release notes](RELEASE_NOTES.md) for Visual Studio setup and achievement availability.
 
 **Esc** opens PC settings · **F10** shows FPS and game speed · **F11** toggles borderless fullscreen
 
@@ -83,6 +85,10 @@ Git applies source patches during setup. You don’t need a GitHub account.
 **One memory card holds all save slots.** Save in-game, close the game normally and wait for the launcher to finish. Back up `local/game/profile/slot0.ps2` outside the installation.
 
 The launcher can check for updates, including betas, and open the GitHub release page for a manual download.
+
+For an update in RecompLauncher, finish saving and close the game before updating. Setup rebuilds from your ISO, carries over the memory card and keeps the previous installation as a backup.
+
+For a manual ZIP update:
 
 1. Install the update in a fresh folder and finish setup.
 2. Back up any existing card in the new folder, then transfer only `slot0.ps2`.

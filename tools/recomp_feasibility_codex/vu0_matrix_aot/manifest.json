@@ -1,0 +1,87 @@
+{
+  "candidate": "vu0_matrix_aot2",
+  "generator": "make_vu0_matrix_aot2.py",
+  "generator_sha256": "533652b141236e0c8d7c38d4f3dbaa23f6077096b7a60aef703cc45346b19d38",
+  "original_generator_sha256": "d79633b6db39d40693065c60b90c560010fb663c5fc1cc332ac7805019e4cd43",
+  "inputs": {
+    "owner_core_sha256": "c91c07e74a560c9d7a49ba92d2bbf41be417f905e4ff5847f3c318bf6c96341d",
+    "vu0_code_bytes": 4096,
+    "vu0_code_sha256": "b5d3a44a1aee876df9fb8f91ef54de8962cdc1efc1394a57678e6692a594259a",
+    "block_bytes": 136,
+    "block_sha256": "33aff7e7c0bf7b3d18d83334f636010f52edb605c6aea76d53e36438846e919e"
+  },
+  "outputs": {
+    "core_sha256": "14fed02268d093ed4b99fe132c42b95f3c738c0ff0b172fc8ec57176b1a647c2",
+    "include_sha256": "6ddf8e06cdd79bd35b84ec9640a545c40bf73b304425d49af843e2fa0bb588f7",
+    "patch_sha256": "21d763daea3fdd3d02f5fbe6848034e7d4c088f75e40ee068e8c5ac50d0cc1bf"
+  },
+  "native": {
+    "core_object_sha256": "ea01213f1e8541f7b9e1787896c4c071c20a6a5386f1ddd8c148b82d492c528a",
+    "engine11_sha256": "5d20eab39f5cb79753d72f8933ab0965984275c07a6590826f54556d6b832ea6",
+    "config_sha256": "2ac106b6ff80600350efc0d6abc1e60a5d975b5672ed4d5e812f9bebc5680de4",
+    "vu0_real_cases": 12,
+    "owner_prefix_cases": 35,
+    "owner_actual_calls": 8,
+    "owner_memory_checks_per_core": 14,
+    "owner_lifecycle_checks": 23,
+    "owner_foreign_write_assertions": 9
+  },
+  "component_timing": {
+    "scope": "Warm execute() only; reset/context copies and whole frames excluded.",
+    "order": [
+      "reference",
+      "candidate",
+      "candidate",
+      "reference"
+    ],
+    "inputs": 2,
+    "warmup_per_phase": 200,
+    "measured_per_phase": 2000,
+    "observed_median_ratios": [
+      2.2916666666666665,
+      2.25
+    ],
+    "whole_frame_gain_claimed": false
+  },
+  "local_evidence": {
+    "original_source": {
+      "path": "local/worktrees/claude-tempo-vu/local/tmp/vu0_matrix_aot2_2/receipt.json",
+      "sha256": "d4db501d0176cd79c039feb1c00dd9be3db94489b7f43873983cfb633d3acf6e"
+    },
+    "core_build": {
+      "path": "local/worktrees/claude-tempo-vu/local/tmp/vu0_aot2_core2/report.json",
+      "sha256": "c8212ee5f2a12880b4ea51de561b60c8e905084d80bf36dd6719c43610d32aeb"
+    },
+    "vu0_native": {
+      "path": "local/worktrees/claude-tempo-lead/local/tmp/sol3_vu0_aot2_candidate1/report.json",
+      "sha256": "1c7fdb63ab85f7be28403e3c6e9da263424930398ebcd0719a73631bb14adf8c"
+    },
+    "vu0_reference": {
+      "path": "local/worktrees/claude-tempo-lead/local/tmp/sol3_vu0_harness2/run_report.json",
+      "sha256": "54718a0dcf7740ff7813042ed98b1e857b910a5137af30deb33b7126dc566f46"
+    },
+    "owner_regression": {
+      "path": "local/worktrees/m0-vu-state/local/tmp/codex_vu0_aot2_owner_gates1/DELIVERY.json",
+      "sha256": "980d3d93a4fa9fcc4c0aca8a180363c12c4a04f1039e17fbb4ca84113beace52"
+    },
+    "abba_and_boundary_controls": {
+      "path": "local/worktrees/claude-tempo-lead/local/tmp/sol3_vu0_harness3/abba_edges_report.json",
+      "sha256": "ba2df63645256c27bf7d374eb89431a7d2d538b35e5a6693b6bbf3c3874b530d"
+    },
+    "changed_code_and_pc_controls": {
+      "path": "local/worktrees/claude-tempo-lead/local/tmp/sol3_vu0_aot2_edges1/report.json",
+      "sha256": "c0f97c7626ded87840e2b698e89783956739dd008143381a880094a2a3069327"
+    },
+    "portable_source_reproduction": {
+      "path": "local/worktrees/m0-ee-state/local/tmp/codex_resume_20261113_vu0_matrix_capsule/package_check3/report.json",
+      "sha256": "d8b75ad3dd3b1116e08ebca4575821ae8067607784f3a0ff8ff5bb8c1cd2fe02"
+    }
+  },
+  "live_short_full_gate_claimed": false,
+  "limits": [
+    "Exact Owner Core and exact local full VU0 image only; generated output is not a general VU0 compiler.",
+    "The portable tool was checked by source reproduction and negative input checks, not another native build.",
+    "Existing component native proofs do not replace the live raw-RAM gate or establish gameplay completeness.",
+    "Repeated execute covers C>0 with write sequence reset0; a distinct S0>0 entry was not natively tested."
+  ]
+}

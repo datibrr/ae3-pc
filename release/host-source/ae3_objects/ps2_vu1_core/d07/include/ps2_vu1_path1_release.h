@@ -1,6 +1,6 @@
 #pragma once
-// gemeinsame Freigabemarke der PATH1-Arena, ohne DLL-/Windows-Abhängigkeit.
-// Der GS-Worker veröffentlicht, der Core (ps2_vu1_path1_arena.h) liest sie
+// SOL3 26.11.2026: gemeinsame Freigabemarke der PATH1-Arena, ohne DLL-/Windows-Abhängigkeit.
+// Der GS-Worker veröffentlicht, der Core (ps2_vu1_path1_arena.h, CLAUDE1 72abbc5) liest sie
 // im Spielthread vor dem nächsten Programm. Vorschlag: der Core-Header bindet diese Datei ein,
 // statt releasedMark und ps2xPath1ArenaPublishRelease selbst zu definieren (eine Definition).
 #include <atomic>

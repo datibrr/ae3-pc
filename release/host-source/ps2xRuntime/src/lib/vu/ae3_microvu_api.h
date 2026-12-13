@@ -1,4 +1,4 @@
-// Run-time loader for the shadow-run DLL. Header only,
+// Run-time loader for the shadow-run DLL (CLAUDE2, 12.11.2026). Header only,
 // names no PCSX2 type; the runtime includes it next to ae3_microvu_engine.h.
 // DLL path, size and adapter switch are compile-time values (ae3_microvu_config.h);
 // the guest harness passes no environment. A missing or mismatching DLL aborts

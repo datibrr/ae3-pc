@@ -1,8 +1,8 @@
-// microVU shadow diagnostic, namespace-scope part.
+// microVU shadow diagnostic, namespace-scope part (CLAUDE2, 12.11.2026).
 // Diagnostic only: the interpreter runs every program unchanged. At each real
 // program start (first budgeted run() after execute()/MSCNT) the microVU engine
 // (separate DLL, path in ae3_microvu_config.h) runs the same program on private copies, and
-// The value-free timing replay derives all cycles from its executed pair
+// CLAUDE1's value-free timing replay derives all cycles from its executed pair
 // order. When the interpreter completes the program, every predicted field is
 // compared with the real one. Between two run() calls of one program, any change
 // of VU data counts as an external write (e.g. VIF1 UNPACK while VU1 runs).
@@ -141,14 +141,14 @@ namespace ps2x::research::vu1::shadow
 #if AE3_MICROVU_DIAGNOSTICS
     inline std::vector<std::string> details;
 #endif
-    // The exact result cache for the timing replay (clean starts only, full key check).
+    // CLAUDE1's exact result cache for the timing replay (clean starts only, full key check).
     inline ps2x::vu1::timing::ReplayCache replayCache;
 
     // Test evidence only (plain scalars, ODR-safe extern access like replayedPrograms):
     // plan uses, plan stores and code-identity rebinds of the timing plan cache.
     inline uint64_t timingPlanHits = 0, timingPlanStores = 0, timingPlanRebinds = 0;
 
-    // Prototype: key-fixed results of start.inc's per-pair onIssue pass. Valid
+    // CLAUDE1 prototype: key-fixed results of start.inc's per-pair onIssue pass. Valid
     // only for clean starts (ReplayCache::cleanStart) with a complete replay; then the
     // issue cycles are start + offset exactly as the replay cache applies them, and
     // every field below is a function of the executed pairs and code words alone.

@@ -1,6 +1,7 @@
 {
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
+  "name": "Ape Escape 3 PC",
   "repo": "datibrr/ae3-pc",
   "system": {
     "windows": {
@@ -9,9 +10,35 @@
       }
     }
   },
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "European Ape Escape 3 PS2 disc image (SCES-53642)",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "iso"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "SCES-53642"
+        ],
+        "iso9660": "SCES_536.42"
+      }
+    }
+  ],
   "start": {
     "program": [
-      "Launch Ape Escape 3 PC.cmd"
+      "python/pythonw.exe"
+    ],
+    "args": [
+      "{install}/tools/release/launcher.py",
+      "--iso",
+      "{input:game}"
     ]
   },
   "saves": [

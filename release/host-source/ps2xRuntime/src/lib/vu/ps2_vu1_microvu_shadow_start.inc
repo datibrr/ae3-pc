@@ -98,7 +98,7 @@
 #else
             const auto phaseEnd = [](double &) {};
 #endif
-            // Value-free timing from the executed pair order (timing replay).
+            // Value-free timing from the executed pair order (CLAUDE1's replay).
             std::vector<timing::Run> runs(result.blockCount);
             std::vector<uint64_t> firstPair(result.blockCount);
             uint64_t pairTotal = 0;
@@ -225,7 +225,7 @@
                     efuUnproven = efuUnproven || shadow::efuWithoutEvidence(lower);
                 }
             };
-            // Prototype: a clean start with a stored plan skips the per-pair onIssue
+            // CLAUDE1 prototype: a clean start with a stored plan skips the per-pair onIssue
             // work. The replay still runs (timing state, kicks, completion stay exact); its
             // issue callback is empty and issue cycles are rebuilt as start + offset.
             const uint64_t planBase = timingState.cycle;

@@ -1,0 +1,35 @@
+--- a/ae3_objects/gs_pcsx2_backend/d02/backend/gs_pcsx2_backend.cpp
++++ b/ae3_objects/gs_pcsx2_backend/d02/backend/gs_pcsx2_backend.cpp
+@@ -50,11 +50,15 @@
+     };
+     void require(bool value,const char* message)
+     { if (!value) throw std::runtime_error(message); }
+-    std::filesystem::path setting(const char* key,bool directory)
++    std::filesystem::path setting(const wchar_t* key,bool directory)
+     {
+-        const char* text=std::getenv(key);
+-        require(text && *text,"PCSX2 GS: required absolute path setting is missing");
+-        const auto path=std::filesystem::u8path(text);
++        const DWORD size=GetEnvironmentVariableW(key,nullptr,0);
++        require(size>1,"PCSX2 GS: required absolute path setting is missing");
++        std::wstring text(size,L'\0');
++        const DWORD length=GetEnvironmentVariableW(key,text.data(),size);
++        require(length>0 && length<size,"PCSX2 GS: configured path setting changed while reading");
++        text.resize(length);
++        const std::filesystem::path path(text);
+         require(path.is_absolute(),"PCSX2 GS: relative host path rejected");
+         require(directory?std::filesystem::is_directory(path):std::filesystem::is_regular_file(path),"PCSX2 GS: configured input path does not exist");
+         return path;
+@@ -188,9 +192,9 @@
+         {
+             const HostScope environment;
+             require(!m_api.library && vram && size==memoryBytes,"PCSX2 GS: requires one initial exact 4-MiB allocation");
+-            const auto dll=setting("PS2X_RESEARCH_GS_PCSX2_DLL",false);
+-            const auto resources=utf8(setting("PS2X_RESEARCH_GS_PCSX2_RESOURCES",true));
+-            const auto scratch=utf8(setting("PS2X_RESEARCH_GS_PCSX2_SCRATCH",true));
++            const auto dll=setting(L"PS2X_RESEARCH_GS_PCSX2_DLL",false);
++            const auto resources=utf8(setting(L"PS2X_RESEARCH_GS_PCSX2_RESOURCES",true));
++            const auto scratch=utf8(setting(L"PS2X_RESEARCH_GS_PCSX2_SCRATCH",true));
+             m_api.library=LoadLibraryExW(dll.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+             require(m_api.library!=nullptr,"PCSX2 GS: cannot load configured GS-only module");
+ #define LOAD(name) m_api.load(m_api.name,#name)

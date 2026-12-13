@@ -2667,7 +2667,7 @@ void VU1Interpreter::reportReservedInstruction(bool upper, uint32_t instruction)
 }
 
 #include "ps2_vu_fmac.h" // Ps2VuFmacState/Ps2VuFmacCalculate for the generated VU0 block
-#include "form13_simd.h" // private Form13 SSE2 kernel
+#include "form13_simd.h" // private Form13 SSE2 kernel (CLAUDE1)
 
 namespace ps2x::research::vu0
 {

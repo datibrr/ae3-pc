@@ -1,4 +1,4 @@
-// Core binding of the microVU PATH1 output arena v2. Compiled only with
+// Core binding of the microVU PATH1 output arena v2 (CLAUDE1, 26.11.2026). Compiled only with
 // PS2X_VU1_PATH1_ARENA. Contract and DLL pin: ae3_microvu_arena_v2.h (sha fa47e9df...).
 //
 // Ownership: the core owns one ring for the whole process. It is attached once and never re-attached,
@@ -8,7 +8,7 @@
 // The DLL is single-threaded: the worker only publishes release marks into an atomic; the game thread
 // passes the latest mark to ae3mv_arena_release before the next program.
 //
-// Runner side provides the two hooks below:
+// Runner side (SOL3) provides the two hooks below:
 //   ps2xGsSubmitPath1Owned: queue a ring range without copying, in submit order. Return false when the
 //     packet cannot be consumed directly (split, not directly consumable); the core then copies it.
 //   ps2xGsSubmitPath1ReleaseMark: queue a marker after the last packet of a start. When the worker has
@@ -19,14 +19,14 @@
 #include <cstdint>
 #include <cstring>
 // releasedMark and ps2xPath1ArenaPublishRelease have exactly one source shared with the GS worker
-//; the worker cannot include this DLL-bound header.
+// (SOL3, path1_arena_runner_sol3/b, sha a7c18cfb...); the worker cannot include this DLL-bound header.
 #include "ps2_vu1_path1_release.h"
 
 // Included at file scope of ps2_vu1_core.cpp after ae3_microvu_api.h (which provides LoadLibraryA,
 // GetProcAddress and AE3_MICROVU_DLL_PATH); ps2_vu1_time_model_b.inc is included inside a function.
 class PS2Memory;
-bool ps2xGsSubmitPath1Owned(PS2Memory* memory, const uint8_t* bytes, uint32_t size);   // runner
-void ps2xGsSubmitPath1ReleaseMark(PS2Memory* memory, uint64_t mark);                 // runner
+bool ps2xGsSubmitPath1Owned(PS2Memory* memory, const uint8_t* bytes, uint32_t size);   // runner (SOL3)
+void ps2xGsSubmitPath1ReleaseMark(PS2Memory* memory, uint64_t mark);                 // runner (SOL3)
 
 namespace ps2x::research::vu1::path1_arena
 {

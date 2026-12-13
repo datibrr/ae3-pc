@@ -73,10 +73,10 @@ def recover(session, target, work, digest, existed):
         if target.is_file() and target.read_bytes() == data:
             return dict(report, restored=False)
         check_card_target(target, digest, existed)
+        installed_profile = read_json(session.parent / MANIFEST).get("runtime_environment") or {}
         launch = session / "launch.json"
-        environment = (read_json(launch).get("environment") if launch.is_file()
-                       else read_json(session.parent / MANIFEST).get("runtime_environment")) or {}
-        if environment.get(RAW_CARD_BATCH) == "1":
+        environment = (read_json(launch).get("environment") or {}) if launch.is_file() else {}
+        if installed_profile.get(RAW_CARD_BATCH) == "1" or environment.get(RAW_CARD_BATCH) == "1":
             require_card_persistence(session / "stderr.log", environment.get("PS2X_RESEARCH_MC0_WORK_ORIGIN_SHA256"),
                                      hashlib.sha256(data).hexdigest())
         if existed:

@@ -1,0 +1,198 @@
+--- a/ps2xIOP/src/iop_subsystem.cpp
++++ b/ps2xIOP/src/iop_subsystem.cpp
+@@ -11,6 +11,8 @@
+ #include "ps2x/iop/ps2_path.h"
+ 
+ #include <algorithm>
++#include <cstdlib>
++#include <cstring>
+ #include <sstream>
+ #include <unordered_map>
+ #include <unordered_set>
+@@ -25,6 +27,10 @@
+             : host(hostRef),
+               emulator(hostRef)
+         {
++#if defined(PS2X_RESEARCH_PRIVATE_IO) && PS2X_RESEARCH_PRIVATE_IO
++            const char *batchFlag = std::getenv("PS2X_RESEARCH_IOP_DEVICE_BATCH");
++            idleCycleBatching = batchFlag && std::strcmp(batchFlag, "1") == 0;
++#endif
+             coreServices.emplace_back(detail::createMcservService(host));
+             coreServices.emplace_back(detail::createDbcmanService(host));
+             coreServices.emplace_back(detail::createLibSdService(host));
+@@ -83,6 +89,37 @@
+             host.log(hle ? LogLevel::Info : LogLevel::Warning, message);
+         }
+ 
++        // Only the existing read-only idle proof permits deferral. It excludes
++        // guest instructions, callbacks, RPC/reboot work and all device events.
++        // Every external entry below flushes and invalidates the proof before
++        // observing or mutating IOP state. No active IOP slice is coalesced.
++        void flushIdleEeCycles() noexcept
++        {
++            idleEeCyclesRemaining = 0u;
++            if (pendingIdleEeCycles == 0u || research::hasDeferredFailure())
++                return;
++            const uint64_t elapsed = std::exchange(pendingIdleEeCycles, 0u);
++            emulator.runEeCycles(elapsed);
++        }
++
++        bool deferIdleEeCycles(uint64_t eeCycles) noexcept
++        {
++            if (!idleCycleBatching || eeCycles == 0u)
++                return false;
++            if (pendingIdleEeCycles == 0u)
++                idleEeCyclesRemaining = emulator.idleEeCyclesUntilBoundary();
++            if (eeCycles > idleEeCyclesRemaining)
++                return false;
++            // The proof is an inclusive maximum strictly before an event;
++            // subtracting each call also preserves arbitrary EE/IOP carry.
++            pendingIdleEeCycles += eeCycles;
++            idleEeCyclesRemaining -= eeCycles;
++            return true;
++        }
++
++        bool idleCycleBatching = false;
++        uint64_t pendingIdleEeCycles = 0u;
++        uint64_t idleEeCyclesRemaining = 0u;
+         IopHost &host;
+         detail::ServiceList coreServices;
+         std::unordered_map<uint32_t, detail::IopService *> routes;
+@@ -102,6 +139,7 @@
+ 
+     void IopSubsystem::writeResearchObservation(std::ostream &output) const
+     {
++        m_impl->flushIdleEeCycles();
+         std::ostringstream encoded(std::ios::binary | std::ios::out);
+         ps2x::research::ObservationWriter writer(encoded);
+         m_impl->emulator.writeResearchObservation(writer, "emulator");
+@@ -126,6 +164,7 @@
+ 
+     void IopSubsystem::reset()
+     {
++        m_impl->flushIdleEeCycles();
+         // Reject reentrant reset before changing HLE providers or routes.
+         m_impl->emulator.requireResetQuiescent();
+         m_impl->moduleManager.reset();
+@@ -145,6 +184,7 @@
+ 
+     ModuleLoadResult IopSubsystem::loadModule(std::string_view path, const void *arguments, uint32_t argumentSize)
+     {
++        m_impl->flushIdleEeCycles();
+         ae3_frame_costs::Scope costScope(ae3_frame_costs::Leaf::Iop);
+         const ParsedPs2Path parsed = parsePs2Path(path);
+         if (!parsed)
+@@ -177,12 +217,14 @@
+ 
+     ModuleLoadResult IopSubsystem::loadModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
+     {
++        m_impl->flushIdleEeCycles();
+         ae3_frame_costs::Scope costScope(ae3_frame_costs::Leaf::Iop);
+         return m_impl->emulator.loadModuleBuffer(guestAddress, arguments, argumentSize);
+     }
+ 
+     bool IopSubsystem::stopModule(int32_t moduleId, int32_t *result)
+     {
++        m_impl->flushIdleEeCycles();
+         ae3_frame_costs::Scope costScope(ae3_frame_costs::Leaf::Iop);
+         if (m_impl->moduleManager.stopHle(moduleId, result))
+         {
+@@ -198,7 +240,11 @@
+ 
+     uint64_t IopSubsystem::idleEeCyclesUntilBoundary() const noexcept
+     {
+-        return m_impl ? m_impl->emulator.idleEeCyclesUntilBoundary() : 0u;
++        if (!m_impl)
++            return 0u;
++        if (m_impl->pendingIdleEeCycles != 0u)
++            return m_impl->idleEeCyclesRemaining;
++        return m_impl->emulator.idleEeCyclesUntilBoundary();
+     }
+ 
+     void IopSubsystem::runEeCycles(uint64_t eeCycles) noexcept
+@@ -207,6 +253,11 @@
+         using namespace detail;
+         if (research::hasDeferredFailure())
+             return;
++        if (m_impl->deferIdleEeCycles(eeCycles))
++            return;
++        // Commit the proven event-free prefix first. The current call keeps
++        // its original event boundary, slice size and callback observation time.
++        m_impl->flushIdleEeCycles();
+         try
+         {
+             auto &emulator = m_impl->emulator;
+@@ -241,6 +292,7 @@
+ 
+     RpcAbi IopSubsystem::selectRpcAbi(const RpcAbiRequest &request) const
+     {
++        m_impl->flushIdleEeCycles();
+         for (const auto &service : m_impl->coreServices)
+         {
+             if (service && m_impl->serviceActive(*service))
+@@ -257,6 +309,7 @@
+ 
+     bool IopSubsystem::canBindRpc(uint32_t sid) const noexcept
+     {
++        m_impl->flushIdleEeCycles();
+         if (m_impl->routes.find(sid) != m_impl->routes.end())
+         {
+             return true;
+@@ -266,6 +319,7 @@
+ 
+     RpcResult IopSubsystem::handleRpc(const RpcRequest &request)
+     {
++        m_impl->flushIdleEeCycles();
+         ae3_frame_costs::Scope costScope(ae3_frame_costs::Leaf::Iop);
+         const auto route = m_impl->routes.find(request.sid);
+         detail::IopService *hle = route != m_impl->routes.end() ? route->second : nullptr;
+@@ -280,6 +334,7 @@
+ 
+     void IopSubsystem::onSifTransfer(const SifTransfer &transfer)
+     {
++        m_impl->flushIdleEeCycles();
+         ae3_frame_costs::Scope costScope(ae3_frame_costs::Leaf::Iop);
+         for (auto &service : m_impl->coreServices)
+         {
+@@ -293,26 +348,31 @@
+ 
+     uint32_t IopSubsystem::allocateMemory(uint32_t size, uint32_t alignment)
+     {
++        m_impl->flushIdleEeCycles();
+         return m_impl->emulator.allocateMemory(size, alignment);
+     }
+ 
+     bool IopSubsystem::freeMemory(uint32_t address)
+     {
++        m_impl->flushIdleEeCycles();
+         return m_impl->emulator.freeMemory(address);
+     }
+ 
+     bool IopSubsystem::readMemory(uint32_t address, void *destination, size_t size) const
+     {
++        m_impl->flushIdleEeCycles();
+         return m_impl->emulator.readMemory(address, destination, size);
+     }
+ 
+     bool IopSubsystem::writeMemory(uint32_t address, const void *source, size_t size)
+     {
++        m_impl->flushIdleEeCycles();
+         return m_impl->emulator.writeMemory(address, source, size);
+     }
+ 
+     bool IopSubsystem::zeroMemory(uint32_t address, size_t size)
+     {
++        m_impl->flushIdleEeCycles();
+         return m_impl->emulator.zeroMemory(address, size);
+     }
+ 
+@@ -323,6 +383,9 @@
+ 
+     DebugSnapshot IopSubsystem::debugSnapshot() const
+     {
++        // The UI can read this diagnostic on another host thread. Never run
++        // devices here: counters describe committed emulator work. Complete
++        // comparison observations above flush on the idle executor instead.
+         DebugSnapshot snapshot;
+         snapshot.emulatorCycles = m_impl->emulator.cycles();
+         snapshot.emulatorInstructions = m_impl->emulator.instructions();

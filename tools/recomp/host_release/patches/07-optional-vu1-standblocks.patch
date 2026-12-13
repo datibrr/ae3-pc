@@ -1,0 +1,18 @@
+--- a/ae3_objects/ps2_vu1_core/d07/ps2_vu1_core.cpp
++++ b/ae3_objects/ps2_vu1_core/d07/ps2_vu1_core.cpp
+@@ -3191,6 +3191,7 @@
+         }
+     };
+ 
++#if !defined(PS2X_DISABLE_VU1_STATIC_AOT) || !PS2X_DISABLE_VU1_STATIC_AOT
+     // Construct the VU1 AOT closures once per VU1 run. VU0 shares the pair loop.
+     if (m_unit == Unit::VU1)
+     {
+@@ -3249,6 +3250,7 @@
+         runPairs(tryVu1Block);
+     }
+     else
++#endif
+     {
+         runPairs([]() noexcept { return false; });
+     }

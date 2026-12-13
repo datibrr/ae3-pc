@@ -1,0 +1,64 @@
+--- a/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
++++ b/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
+@@ -300,6 +300,22 @@
+     static const bool enabled = envOn("PS2X_RESEARCH_VU0_FORM13_DIRECT") &&
+                                 !envOn("PS2X_RESEARCH_VU_PIPELINE_OCCUPANCY");
+     return enabled;
++}
++
++// The exact pending-state query can be reused after a full run.
++// A full run or core reset invalidates that result before mutating VU0.
++std::atomic<uint64_t> vu0CleanEpoch{0};
++struct Vu0CleanMark
++{
++    const PS2Runtime *owner = nullptr;
++    uint64_t epoch = 0;
++};
++thread_local Vu0CleanMark vu0CleanMark;
++inline void invalidateVu0Clean() noexcept { vu0CleanEpoch.fetch_add(1u, std::memory_order_relaxed); }
++inline void markVu0Clean(const PS2Runtime *owner) noexcept { vu0CleanMark = {owner, vu0CleanEpoch.load(std::memory_order_relaxed)}; }
++inline bool vu0KnownClean(const PS2Runtime *owner) noexcept
++{
++    return vu0CleanMark.owner == owner && vu0CleanMark.epoch == vu0CleanEpoch.load(std::memory_order_relaxed);
+ }
+ 
+ // Words and decode exactly as ps2_vu0_form13.inc (cd4d74dc) used by the release VU core.
+@@ -3354,6 +3370,7 @@
+ 
+ PS2Runtime::~PS2Runtime()
+ {
++    ae3_ba568_direct::invalidateVu0Clean();
+     try
+     {
+         requestStop();
+@@ -3509,6 +3526,7 @@
+     m_vu1StopReason = VU1Interpreter::StopReason::BudgetExhausted;
+     m_vif1ResumeEeCycle.reset();
+     resetIop();
++    ae3_ba568_direct::invalidateVu0Clean();
+     m_vu0.reset();
+     m_vu1.reset();
+ 
+@@ -4692,10 +4710,12 @@
+     // Direct Form13 only without a bound bbox diagnostic, without the VU boundary observer and with an
+     // empty VU0 scheduler (no pipeline, branch, E/D/T halt or pending end from an earlier start).
+     if ((startPC == 0x88u || startPC == 0xcd0u) && ae3_ba568_direct::form13Enabled() && !bboxScope.binding &&
+-        !ps2xResearchVuBoundaryIsExecutor(this) && !m_vu0.hasPendingExecution() &&
++        !ps2xResearchVuBoundaryIsExecutor(this) &&
++        (ae3_ba568_direct::vu0KnownClean(this) || !m_vu0.hasPendingExecution()) &&
+         ae3_ba568_direct::tryForm13(startPC, vu0Code, ctx, fbrst))
+         return;
+     // execute() resets the scheduler after the complete context copy.
++    ae3_ba568_direct::invalidateVu0Clean();
+     m_vu0.resetForExecute();
+     ctx->vu0_fbrst = fbrst;
+     copyVu0ContextToState(ctx, m_vu0.state());
+@@ -4707,6 +4727,8 @@
+                   startPC, 0u, ctx->vu0_itop, 4096);
+     copyVu0StateToContext(m_vu0.state(), ctx);
+     if (bboxScope.binding) bboxScope.after(m_vu0.state(),ctx,vu0StopReason);
++    if (ae3_ba568_direct::form13Enabled() && !m_vu0.hasPendingExecution())
++        ae3_ba568_direct::markVu0Clean(this);
+ }
+ 
+ void PS2Runtime::vu0StartMicroProgram(uint8_t *rdram, R5900Context *ctx, uint32_t address)

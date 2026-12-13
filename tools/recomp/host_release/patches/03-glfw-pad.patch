@@ -1,0 +1,180 @@
+--- a/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
++++ b/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
+@@ -72,6 +72,13 @@
+ #include <vector>
+ #include "research/ae3_tempo_session.h"
+ #include "ps2x/research_observation.h"
++#if defined(_WIN32) && defined(AE3_HOST_GLFW_PAD_PROBE)
++#include "host_glfw_pad_probe.h"
++#define GLFW_INCLUDE_NONE
++#include "external/glfw/include/GLFW/glfw3.h"
++#undef GLFW_INCLUDE_NONE
++#include <iomanip>
++#endif
+ 
+ 
+ // Opt-in diagnostic only. Existing game/device state and scheduling are untouched.
+@@ -5739,6 +5746,12 @@
+     int settingsSelection = 0;
+     Rectangle settingsButtons[2]{};
+ #endif
++#if defined(_WIN32) && defined(AE3_HOST_GLFW_PAD_PROBE)
++    std::optional<ae3::host::GlfwPadProbe> padProbe;
++    const char *padProbeOption = std::getenv("PS2X_HOST_PAD_PROBE");
++    if (requireWindowFocus && padProbeOption && std::strcmp(padProbeOption, "1") == 0)
++        padProbe.emplace();
++#endif
+ 
+     const auto publishHostPad = [&]
+     {
+@@ -5751,6 +5764,45 @@
+         {
+             const bool menuKeyDown = IsKeyDown(KEY_ENTER) || IsKeyDown(KEY_UP) || IsKeyDown(KEY_DOWN);
+             acceptLiveInput = settingsPad.allow(settingsOpen, IsKeyDown(KEY_ESCAPE), menuKeyDown) && acceptLiveInput;
++        }
++#endif
++#if defined(_WIN32) && defined(AE3_HOST_GLFW_PAD_PROBE)
++        if (padProbe)
++        {
++            const auto readGlfw = [](int slot) -> ae3::host::GlfwPadInfo {
++                if (!glfwJoystickPresent(slot))
++                    return {};
++                ae3::host::GlfwPadInfo info;
++                info.present = true;
++                info.mapped = glfwJoystickIsGamepad(slot) == GLFW_TRUE;
++                info.raylibReady = IsGamepadAvailable(slot);
++                // Copy each GLFW string before the next presence poll can invalidate it.
++                if (const char *name = glfwGetJoystickName(slot))
++                    info.name = name;
++                else
++                    return {};
++                if (const char *guid = glfwGetJoystickGUID(slot))
++                    info.guid = guid;
++                else
++                    return {};
++                return info;
++            };
++            const auto reportFocus = [](bool focused) {
++                std::cerr << "[host-pad] focused=" << static_cast<int>(focused) << '\n';
++            };
++            const auto reportPad = [](int slot, const ae3::host::GlfwPadInfo &info) {
++                std::string name(info.name);
++                for (char &character : name)
++                    if (static_cast<unsigned char>(character) < 0x20u || character == '\x7f')
++                        character = ' ';
++                std::cerr << "[host-pad] slot=" << slot << " present=" << static_cast<int>(info.present)
++                          << " mapped=" << static_cast<int>(info.mapped) << " name=" << std::quoted(name)
++                          << " guid=" << std::quoted(info.guid) << '\n';
++            };
++            const int selected = padProbe->sample(IsWindowFocused(), readGlfw, reportFocus, reportPad);
++            const ae3::host::ScopedProbeGamepad choose(selected);
++            padHost.publishHostInput(acceptLiveInput);
++            return;
+         }
+ #endif
+         padHost.publishHostInput(acceptLiveInput);
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -2,6 +2,9 @@
+ #include "ps2_host_backend.h"
+ #include "ps2_pad_mapping.h"
+ #include <cstring>
++#if defined(_WIN32) && defined(AE3_HOST_GLFW_PAD_PROBE)
++#include "host_glfw_pad_probe.h"
++#endif
+ 
+ namespace
+ {
+@@ -12,6 +15,10 @@
+     // First available host gamepad, so a controller re-plugged on another index still works.
+     int firstGamepad()
+     {
++#if defined(_WIN32) && defined(AE3_HOST_GLFW_PAD_PROBE)
++        if (ae3::host::probeGamepad != ae3::host::UseLegacyPad)
++            return ae3::host::probeGamepad;
++#endif
+         for (int gamepad = 0; gamepad < kMaximumGamepads; ++gamepad)
+             if (IsGamepadAvailable(gamepad))
+                 return gamepad;
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host_glfw_pad_probe.h
+@@ -0,0 +1,79 @@
++#pragma once
++
++#include <array>
++#include <optional>
++#include <string>
++#include <utility>
++
++namespace ae3::host
++{
++inline constexpr int RaylibPadSlots = 4;
++inline constexpr int UseLegacyPad = -2;
++inline thread_local int probeGamepad = UseLegacyPad;
++
++class ScopedProbeGamepad
++{
++public:
++    explicit ScopedProbeGamepad(int selected) noexcept : m_previous(std::exchange(probeGamepad, selected)) {}
++    ~ScopedProbeGamepad() { probeGamepad = m_previous; }
++    ScopedProbeGamepad(const ScopedProbeGamepad &) = delete;
++    ScopedProbeGamepad &operator=(const ScopedProbeGamepad &) = delete;
++
++private:
++    int m_previous;
++};
++
++struct GlfwPadInfo
++{
++    bool present = false;
++    bool mapped = false;
++    bool raylibReady = false;
++    std::string name;
++    std::string guid;
++};
++
++class GlfwPadProbe
++{
++public:
++    template <class ReadPad, class ReportFocus, class ReportPad>
++    int sample(bool focused, ReadPad readPad, ReportFocus reportFocus, ReportPad reportPad)
++    {
++        if (m_focus != focused)
++        {
++            m_focus = focused;
++            reportFocus(focused);
++        }
++
++        int selected = -1;
++        for (int slot = 0; slot < RaylibPadSlots; ++slot)
++        {
++            const GlfwPadInfo info = readPad(slot);
++            auto &previous = m_last[slot];
++            if (previous.present != info.present || previous.mapped != info.mapped ||
++                previous.name != info.name || previous.guid != info.guid)
++            {
++                previous.present = info.present;
++                previous.mapped = info.mapped;
++                previous.name = info.name;
++                previous.guid = info.guid;
++                reportPad(slot, info);
++            }
++            if (selected < 0 && info.present && info.mapped && info.raylibReady)
++                selected = slot;
++        }
++        return selected;
++    }
++
++private:
++    struct LastPad
++    {
++        bool present = false;
++        bool mapped = false;
++        std::string name;
++        std::string guid;
++    };
++
++    std::optional<bool> m_focus;
++    std::array<LastPad, RaylibPadSlots> m_last;
++};
++}

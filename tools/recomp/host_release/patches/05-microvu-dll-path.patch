@@ -1,0 +1,305 @@
+diff --git a/ae3_objects/ps2_vu1_core/d07/include/ae3_microvu_api.h b/ae3_objects/ps2_vu1_core/d07/include/ae3_microvu_api.h
+index 20a60ae..f081023 100644
+--- a/ae3_objects/ps2_vu1_core/d07/include/ae3_microvu_api.h
++++ b/ae3_objects/ps2_vu1_core/d07/include/ae3_microvu_api.h
+@@ -103,7 +103,7 @@ namespace ae3::microvu
+ 			attempted = true;
+ 			const char* path = AE3_MICROVU_DLL_PATH;
+ 			std::vector<uint8_t> image(AE3_MICROVU_DLL_BYTES + 1u);
+-			std::FILE* file = std::fopen(path, "rb");
++			std::FILE* file = _wfopen(AE3_MICROVU_DLL_WPATH, L"rb");
+ 			if (!file)
+ 				fail("cannot open", path);
+ 			const size_t got = std::fread(image.data(), 1, image.size(), file);
+@@ -113,7 +113,7 @@ namespace ae3::microvu
+ 			image.resize(got);
+ 			if (sha256Hex(image) != AE3_MICROVU_DLL_SHA256)
+ 				fail("SHA-256 differs from AE3_MICROVU_DLL_SHA256", path);
+-			HINSTANCE__* module = LoadLibraryA(path);
++			HINSTANCE__* module = LoadLibraryW(AE3_MICROVU_DLL_WPATH);
+ 			if (!module)
+ 				fail("LoadLibraryA failed", path);
+ 			const auto initialize = reinterpret_cast<Initialize>(GetProcAddress(module, "ae3mv_initialize"));
+@@ -146,7 +146,7 @@ namespace ae3::microvu
+     {
+         static const auto run = [] {
+             if (!api().available()) Api::fail("final-v1 engine unavailable", AE3_MICROVU_DLL_PATH);
+-            auto* module = LoadLibraryA(AE3_MICROVU_DLL_PATH);
++            auto* module = LoadLibraryW(AE3_MICROVU_DLL_WPATH);
+             const auto version = reinterpret_cast<Api::AbiVersion>(GetProcAddress(module, "ae3mv_final_v1_version"));
+             const auto endpoint = reinterpret_cast<Ae3MicroVuRunFinalV1>(GetProcAddress(module, "ae3mv_run_final_v1"));
+             if (!version || !endpoint || version() != kAe3MicroVuFinalV1 + sizeof(Ae3MicroVuBlockV1) + sizeof(Ae3MicroVuFinalResultV1) * 3u)
+@@ -166,7 +166,7 @@ namespace ae3::microvu
+         static const auto run = [] {
+             // Check the base Final1 version and layout before resolving the extension.
+             (void)finalV1();
+-            auto* module = LoadLibraryA(AE3_MICROVU_DLL_PATH);
++            auto* module = LoadLibraryW(AE3_MICROVU_DLL_WPATH);
+             const auto endpoint = reinterpret_cast<RunFinalDirtyV1>(
+                 GetProcAddress(module, "ae3mv_run_final_dirty_v1"));
+             if (!endpoint)
+diff --git a/ae3_objects/ps2_vu1_core/d07/include/ae3_microvu_config.h b/ae3_objects/ps2_vu1_core/d07/include/ae3_microvu_config.h
+index f3a3aff..653d369 100644
+--- a/ae3_objects/ps2_vu1_core/d07/include/ae3_microvu_config.h
++++ b/ae3_objects/ps2_vu1_core/d07/include/ae3_microvu_config.h
+@@ -1,6 +1,9 @@
+ // This one private prototype opts in; old sources and default B stay unchanged.
+ #pragma once
+-#define AE3_MICROVU_DLL_PATH "ae3_microvu.dll"
++#include "ae3_module_path.h"
++#define AE3_MICROVU_DLL_NAME L"ae3_microvu.dll"
++#define AE3_MICROVU_DLL_PATH ae3::modulePathText(AE3_MICROVU_DLL_NAME)
++#define AE3_MICROVU_DLL_WPATH ae3::modulePathW(AE3_MICROVU_DLL_NAME)
+ #define AE3_MICROVU_DLL_BYTES 424960u
+ #define AE3_MICROVU_DLL_SHA256 "6e3b1e4dad3cb3ab7f3eb5084148a1c6dc74670514674897a3bb88f637f06e65"
+ #define AE3_MICROVU_ADAPTER_BUILD 1
+diff --git a/ae3_objects/ps2_vu1_core/d07/include/ae3_module_path.h b/ae3_objects/ps2_vu1_core/d07/include/ae3_module_path.h
+new file mode 100644
+index 0000000..2204bdd
+--- /dev/null
++++ b/ae3_objects/ps2_vu1_core/d07/include/ae3_module_path.h
+@@ -0,0 +1,73 @@
++// Resolves a DLL shipped next to the running executable.
++// The package starter may run from any working directory; _wfopen and
++// LoadLibraryW would otherwise search relative to it. Paths stay UTF-16 for
++// opening and loading, so an install folder outside the ANSI code page works.
++// The UTF-8 form is only for diagnostics. The loaders keep their size and
++// SHA-256 checks and still fail loudly when the file is missing.
++#pragma once
++#include <map>
++#include <mutex>
++#include <string>
++#include <utility>
++
++// Same declarations as windows.h (no macros enter the including translation unit).
++struct HINSTANCE__;
++extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(HINSTANCE__* module, wchar_t* name,
++                                                                            unsigned long size);
++extern "C" __declspec(dllimport) HINSTANCE__* __stdcall LoadLibraryW(const wchar_t* name);
++extern "C" __declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned int codePage, unsigned long flags,
++                                                                   const wchar_t* wide, int wideLength, char* bytes,
++                                                                   int byteLength, const char* defaultChar,
++                                                                   int* usedDefaultChar);
++
++namespace ae3
++{
++    struct ModulePath
++    {
++        std::wstring wide;
++        std::string utf8;
++    };
++
++    inline const ModulePath& modulePathEntry(const wchar_t* fileName)
++    {
++        static std::mutex mutex;
++        static std::map<std::wstring, ModulePath> paths;
++        const std::lock_guard<std::mutex> lock(mutex);
++        if (const auto found = paths.find(fileName); found != paths.end())
++            return found->second;
++        std::wstring executable(32768u, L'\0');
++        const unsigned long length =
++            GetModuleFileNameW(nullptr, executable.data(), static_cast<unsigned long>(executable.size()));
++        ModulePath entry{fileName, {}};
++        if (length > 0u && length < executable.size())
++        {
++            // Plain loop: find_last_of would pull toolset-specific STL helpers into the object.
++            size_t folder = length;
++            while (folder > 0u && executable[folder - 1u] != L'\\' && executable[folder - 1u] != L'/')
++                --folder;
++            if (folder > 0u)
++                entry.wide = executable.substr(0, folder) + fileName;
++        }
++        constexpr unsigned int utf8CodePage = 65001u;
++        const int bytes = WideCharToMultiByte(utf8CodePage, 0u, entry.wide.c_str(), -1, nullptr, 0, nullptr, nullptr);
++        if (bytes > 1)
++        {
++            entry.utf8.resize(static_cast<size_t>(bytes));
++            WideCharToMultiByte(utf8CodePage, 0u, entry.wide.c_str(), -1, entry.utf8.data(), bytes, nullptr, nullptr);
++            entry.utf8.resize(static_cast<size_t>(bytes - 1));
++        }
++        return paths.emplace(fileName, std::move(entry)).first->second;
++    }
++
++    // UTF-16 path for _wfopen and LoadLibraryW.
++    inline const wchar_t* modulePathW(const wchar_t* fileName)
++    {
++        return modulePathEntry(fileName).wide.c_str();
++    }
++
++    // UTF-8 path for diagnostic messages only.
++    inline const char* modulePathText(const wchar_t* fileName)
++    {
++        return modulePathEntry(fileName).utf8.c_str();
++    }
++}
+diff --git a/ae3_objects/ps2_vu1_core/d07/include/mul_secondary.inc b/ae3_objects/ps2_vu1_core/d07/include/mul_secondary.inc
+index 958938c..f8da5dd 100644
+--- a/ae3_objects/ps2_vu1_core/d07/include/mul_secondary.inc
++++ b/ae3_objects/ps2_vu1_core/d07/include/mul_secondary.inc
+@@ -9,9 +9,9 @@ namespace ae3::microvu
+     static const MulSecondary& mulSecondary()
+     {
+         static const MulSecondary instance = [] {
+-            constexpr const char* path = AE3_MUL_SECONDARY_DLL_PATH;
++            const char* const path = AE3_MUL_SECONDARY_DLL_PATH;
+             std::vector<uint8_t> image(AE3_MUL_SECONDARY_DLL_BYTES + 1u);
+-            std::FILE* file = std::fopen(path, "rb");
++            std::FILE* file = _wfopen(AE3_MUL_SECONDARY_DLL_WPATH, L"rb");
+             if (!file)
+                 Api::fail("cannot open secondary MUL engine", path);
+             const size_t size = std::fread(image.data(), 1, image.size(), file);
+@@ -21,7 +21,7 @@ namespace ae3::microvu
+             image.resize(size);
+             if (Api::sha256Hex(image) != AE3_MUL_SECONDARY_DLL_SHA256)
+                 Api::fail("secondary MUL engine SHA-256 differs", path);
+-            auto* module = LoadLibraryA(path);
++            auto* module = LoadLibraryW(AE3_MUL_SECONDARY_DLL_WPATH);
+             if (!module)
+                 Api::fail("cannot load secondary MUL engine", path);
+             const auto version = reinterpret_cast<Api::AbiVersion>(GetProcAddress(module, "ae3mv_abi_version"));
+diff --git a/ae3_objects/ps2_vu1_core/d07/include/ps2_vu1_microvu_shadow.inc b/ae3_objects/ps2_vu1_core/d07/include/ps2_vu1_microvu_shadow.inc
+index 3fd3dfd..36c231d 100644
+--- a/ae3_objects/ps2_vu1_core/d07/include/ps2_vu1_microvu_shadow.inc
++++ b/ae3_objects/ps2_vu1_core/d07/include/ps2_vu1_microvu_shadow.inc
+@@ -8,7 +8,10 @@
+ // of VU data counts as an external write (e.g. VIF1 UNPACK while VU1 runs).
+ // Output: stderr lines "[vu-shadow] ..." at selected start counts and at exit.
+ #include "ae3_microvu_api.h"
+-#define AE3_MUL_SECONDARY_DLL_PATH "ae3_microvu_exact_c20_madd.dll"
++#include "ae3_module_path.h"
++#define AE3_MUL_SECONDARY_DLL_NAME L"ae3_microvu_exact_c20_madd.dll"
++#define AE3_MUL_SECONDARY_DLL_PATH ae3::modulePathText(AE3_MUL_SECONDARY_DLL_NAME)
++#define AE3_MUL_SECONDARY_DLL_WPATH ae3::modulePathW(AE3_MUL_SECONDARY_DLL_NAME)
+ #define AE3_MUL_SECONDARY_DLL_BYTES 441344u
+ #define AE3_MUL_SECONDARY_DLL_SHA256 "4483007dc6b2bcd8181e14884f90852813a5d33fc9fdd3385922f0d8f1e2b3d7"
+ #define AE3_MUL_SECONDARY_CODE_SHA256 "f1c7d936a0e69baa1b95ffea40412163cfa7a3c12c009165a24bd48223b4744d"
+diff --git a/ae3_objects/ps2_vu1_core/d07/include/ps2_vu1_path1_arena.h b/ae3_objects/ps2_vu1_core/d07/include/ps2_vu1_path1_arena.h
+index 364385e..378ac3b 100644
+--- a/ae3_objects/ps2_vu1_core/d07/include/ps2_vu1_path1_arena.h
++++ b/ae3_objects/ps2_vu1_core/d07/include/ps2_vu1_path1_arena.h
+@@ -50,7 +50,7 @@ namespace ps2x::research::vu1::path1_arena
+             Api a;
+             if (!ae3::microvu::api().available())
+                 return a;
+-            auto* module = LoadLibraryA(AE3_MICROVU_DLL_PATH);
++            auto* module = LoadLibraryW(AE3_MICROVU_DLL_WPATH);
+             if (!module)
+                 return a;
+             a.attach = reinterpret_cast<int (*)(uint8_t*, uint64_t)>(GetProcAddress(module, "ae3mv_arena_attach"));
+diff --git a/ps2xRuntime/src/lib/vu/ae3_microvu_api.h b/ps2xRuntime/src/lib/vu/ae3_microvu_api.h
+index 89c9f08..e617367 100644
+--- a/ps2xRuntime/src/lib/vu/ae3_microvu_api.h
++++ b/ps2xRuntime/src/lib/vu/ae3_microvu_api.h
+@@ -103,7 +103,7 @@ namespace ae3::microvu
+ 			attempted = true;
+ 			const char* path = AE3_MICROVU_DLL_PATH;
+ 			std::vector<uint8_t> image(AE3_MICROVU_DLL_BYTES + 1u);
+-			std::FILE* file = std::fopen(path, "rb");
++			std::FILE* file = _wfopen(AE3_MICROVU_DLL_WPATH, L"rb");
+ 			if (!file)
+ 				fail("cannot open", path);
+ 			const size_t got = std::fread(image.data(), 1, image.size(), file);
+@@ -113,7 +113,7 @@ namespace ae3::microvu
+ 			image.resize(got);
+ 			if (sha256Hex(image) != AE3_MICROVU_DLL_SHA256)
+ 				fail("SHA-256 differs from AE3_MICROVU_DLL_SHA256", path);
+-			HINSTANCE__* module = LoadLibraryA(path);
++			HINSTANCE__* module = LoadLibraryW(AE3_MICROVU_DLL_WPATH);
+ 			if (!module)
+ 				fail("LoadLibraryA failed", path);
+ 			const auto initialize = reinterpret_cast<Initialize>(GetProcAddress(module, "ae3mv_initialize"));
+diff --git a/ps2xRuntime/src/lib/vu/ae3_microvu_config.h b/ps2xRuntime/src/lib/vu/ae3_microvu_config.h
+index 709d709..5c29fc2 100644
+--- a/ps2xRuntime/src/lib/vu/ae3_microvu_config.h
++++ b/ps2xRuntime/src/lib/vu/ae3_microvu_config.h
+@@ -2,7 +2,10 @@
+ // Compile-time only: the guest harness passes no environment. Two builds differ in
+ // this file alone. The engine DLL stays local (microVU is GPL-3.0-or-later).
+ #pragma once
+-#define AE3_MICROVU_DLL_PATH "ae3_microvu.dll"
++#include "ae3_module_path.h"
++#define AE3_MICROVU_DLL_NAME L"ae3_microvu.dll"
++#define AE3_MICROVU_DLL_PATH ae3::modulePathText(AE3_MICROVU_DLL_NAME)
++#define AE3_MICROVU_DLL_WPATH ae3::modulePathW(AE3_MICROVU_DLL_NAME)
+ #define AE3_MICROVU_DLL_BYTES 436736u
+ #define AE3_MICROVU_DLL_SHA256 "bf6793b7d599191fddfeea234034baa57ff47851bd9316fb7ab065ca66efe8da"
+ // 0: diagnostic, the interpreter runs every program. 1: adapter replays programs
+diff --git a/ps2xRuntime/src/lib/vu/ae3_module_path.h b/ps2xRuntime/src/lib/vu/ae3_module_path.h
+new file mode 100644
+index 0000000..2204bdd
+--- /dev/null
++++ b/ps2xRuntime/src/lib/vu/ae3_module_path.h
+@@ -0,0 +1,73 @@
++// Resolves a DLL shipped next to the running executable.
++// The package starter may run from any working directory; _wfopen and
++// LoadLibraryW would otherwise search relative to it. Paths stay UTF-16 for
++// opening and loading, so an install folder outside the ANSI code page works.
++// The UTF-8 form is only for diagnostics. The loaders keep their size and
++// SHA-256 checks and still fail loudly when the file is missing.
++#pragma once
++#include <map>
++#include <mutex>
++#include <string>
++#include <utility>
++
++// Same declarations as windows.h (no macros enter the including translation unit).
++struct HINSTANCE__;
++extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(HINSTANCE__* module, wchar_t* name,
++                                                                            unsigned long size);
++extern "C" __declspec(dllimport) HINSTANCE__* __stdcall LoadLibraryW(const wchar_t* name);
++extern "C" __declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned int codePage, unsigned long flags,
++                                                                   const wchar_t* wide, int wideLength, char* bytes,
++                                                                   int byteLength, const char* defaultChar,
++                                                                   int* usedDefaultChar);
++
++namespace ae3
++{
++    struct ModulePath
++    {
++        std::wstring wide;
++        std::string utf8;
++    };
++
++    inline const ModulePath& modulePathEntry(const wchar_t* fileName)
++    {
++        static std::mutex mutex;
++        static std::map<std::wstring, ModulePath> paths;
++        const std::lock_guard<std::mutex> lock(mutex);
++        if (const auto found = paths.find(fileName); found != paths.end())
++            return found->second;
++        std::wstring executable(32768u, L'\0');
++        const unsigned long length =
++            GetModuleFileNameW(nullptr, executable.data(), static_cast<unsigned long>(executable.size()));
++        ModulePath entry{fileName, {}};
++        if (length > 0u && length < executable.size())
++        {
++            // Plain loop: find_last_of would pull toolset-specific STL helpers into the object.
++            size_t folder = length;
++            while (folder > 0u && executable[folder - 1u] != L'\\' && executable[folder - 1u] != L'/')
++                --folder;
++            if (folder > 0u)
++                entry.wide = executable.substr(0, folder) + fileName;
++        }
++        constexpr unsigned int utf8CodePage = 65001u;
++        const int bytes = WideCharToMultiByte(utf8CodePage, 0u, entry.wide.c_str(), -1, nullptr, 0, nullptr, nullptr);
++        if (bytes > 1)
++        {
++            entry.utf8.resize(static_cast<size_t>(bytes));
++            WideCharToMultiByte(utf8CodePage, 0u, entry.wide.c_str(), -1, entry.utf8.data(), bytes, nullptr, nullptr);
++            entry.utf8.resize(static_cast<size_t>(bytes - 1));
++        }
++        return paths.emplace(fileName, std::move(entry)).first->second;
++    }
++
++    // UTF-16 path for _wfopen and LoadLibraryW.
++    inline const wchar_t* modulePathW(const wchar_t* fileName)
++    {
++        return modulePathEntry(fileName).wide.c_str();
++    }
++
++    // UTF-8 path for diagnostic messages only.
++    inline const char* modulePathText(const wchar_t* fileName)
++    {
++        return modulePathEntry(fileName).utf8.c_str();
++    }
++}

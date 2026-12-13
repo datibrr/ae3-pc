@@ -1,0 +1,82 @@
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Deci2.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Deci2.cpp
+@@ -230,6 +230,79 @@
+             return;
+         }
+         }
++#else
++        const int32_t code = static_cast<int32_t>(getRegU32(ctx, 4));
++        const uint32_t argsAddr = getRegU32(ctx, 5);
++        setReturnS32(ctx, KE_ERROR);
++        if (!rdram || argsAddr == 0 || code < 1 || code > 4)
++            return;
++
++        constexpr uint16_t ttyProtocol = 0x0210;
++        constexpr uint32_t headerBytes = 12;
++        constexpr uint32_t maxPacketBytes = headerBytes + 256;
++        uint32_t args[4], argsOffset = 0;
++        bool scratch = false;
++        if ((argsAddr & 3u) != 0u || !resolveEeGuestRange(argsAddr, sizeof(args), argsOffset, scratch) || scratch)
++            return;
++        std::memcpy(args, rdram + argsOffset, sizeof(args));
++
++        if (code == 1)
++        {
++            // The TTY client passes its packet state as the Open option.
++            const uint32_t stateAddress = args[1];
++            uint32_t stateOffset = 0;
++            if (args[0] == ttyProtocol && stateAddress != 0 && (stateAddress & 3u) == 0u &&
++                resolveEeGuestRange(stateAddress, 20, stateOffset, scratch) && !scratch)
++                setReturnS32(ctx, allocateDeci2Socket(ttyProtocol, stateAddress, args[2], stateAddress));
++            return;
++        }
++
++        const int32_t socket = static_cast<int32_t>(args[0]);
++        if (code == 2)
++        {
++            setReturnS32(ctx, closeDeci2Socket(socket) ? KE_OK : KE_ERROR);
++            return;
++        }
++
++        uint32_t stateAddress = 0;
++        {
++            std::lock_guard<std::mutex> lock(g_deci2Mutex);
++            const auto session = g_deci2Sessions.find(socket);
++            if (session == g_deci2Sessions.end() || session->second.protocol != ttyProtocol)
++                return;
++            stateAddress = session->second.userArea;
++        }
++        if (code == 4)
++        {
++            setReturnS32(ctx, KE_OK);
++            return;
++        }
++
++        uint32_t stateOffset = 0;
++        if ((stateAddress & 3u) != 0u || !resolveEeGuestRange(stateAddress, 20, stateOffset, scratch) || scratch)
++            return;
++        uint32_t state[5];
++        std::memcpy(state, rdram + stateOffset, sizeof(state));
++        const uint32_t packetBytes = state[1];
++        uint32_t packetOffset = 0;
++        if (args[1] != 'H' || state[3] != 1 || state[4] == 0 || packetBytes < headerBytes || packetBytes > maxPacketBytes ||
++            !resolveEeGuestRange(state[4], packetBytes, packetOffset, scratch) || scratch)
++            return;
++        uint16_t headerLength = 0, protocol = 0;
++        std::memcpy(&headerLength, rdram + packetOffset, sizeof(headerLength));
++        std::memcpy(&protocol, rdram + packetOffset + 4, sizeof(protocol));
++        if (headerLength != packetBytes || protocol != ttyProtocol ||
++            rdram[packetOffset + 6] != 'E' || rdram[packetOffset + 7] != 'H')
++            return;
++
++        const auto *text = reinterpret_cast<const char *>(rdram + packetOffset + headerBytes);
++        const auto *end = text + (packetBytes - headerBytes);
++        logDeci2Text("[Deci2Call:tty] ", std::string(text, std::find(text, end, '\0')));
++        // Submission is synchronous for the local TTY sink. Signal the
++        // completion in the client state before the next guest Poll.
++        const uint32_t completed = 0;
++        std::memcpy(rdram + stateOffset + 12, &completed, sizeof(completed));
++        setReturnS32(ctx, KE_OK);
+ #endif
+     }
+ }

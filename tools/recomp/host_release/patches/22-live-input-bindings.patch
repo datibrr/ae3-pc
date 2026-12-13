@@ -1,0 +1,93 @@
+--- a/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
++++ b/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
+@@ -5984,7 +5984,11 @@
+                           requireWindowFocus && !captureAtVBlank && !std::getenv("PS2X_RESEARCH_TEMPO_SESSION");
+     const char *launcherUiOption = std::getenv("PS2X_HOST_LAUNCHER_UI");
+     const bool launcherUi = launcherUiOption && std::strcmp(launcherUiOption, "1") == 0;
+-    constexpr const char *launcherCommands[] = {"controls", "settings", "github"};
++    constexpr const char *launcherCommands[] = {
++        "[ae3-ui] controls\n",
++        "[ae3-ui] settings\n",
++        "[ae3-ui] github\n",
++    };
+     const int settingsButtonCount = launcherUi ? 5 : 2;
+     ae3::host::SettingsPadGate settingsPad;
+     int settingsSelection = 0;
+@@ -5999,6 +6003,40 @@
+     int assignedPadSlot = -1;
+     std::string assignedPadGuid;
+     std::optional<ae3::host::InputBindings> inputBindings;
++    const char *liveInputOption = std::getenv("PS2X_HOST_LIVE_INPUT_BINDINGS");
++    const bool liveInputBindings = hostSettingsEnabled && launcherUi &&
++                                   liveInputOption && std::strcmp(liveInputOption, "1") == 0;
++    const auto liveInputFile = liveInputBindings ? getIoPaths().hostRoot / "launcher_input.bindings"
++                                                 : std::filesystem::path{};
++    std::chrono::steady_clock::time_point nextLiveInputRead;
++    int liveInputResumePolls = 0;
++    const auto refreshLiveInputBindings = [&]
++    {
++        try
++        {
++            // The longest canonical packet (44 signed/unsigned values) is 176 bytes.
++            std::array<char, 256> wire;
++            std::ifstream file(liveInputFile, std::ios::binary);
++            if (!file)
++                return;
++            file.read(wire.data(), wire.size());
++            const auto size = file.gcount();
++            if (file.bad() || !file.eof() || size < 1 || wire[size - 1] != '\n')
++                return;
++            char *const contentEnd = wire.data() + size - 1;
++            if (std::find(wire.data(), contentEnd, '\0') != contentEnd)
++                return;
++            *contentEnd = '\0';
++            if (size == 1)
++                inputBindings.reset();
++            else
++                inputBindings = ae3::host::InputBindings(wire.data());
++        }
++        catch (const std::exception &)
++        {
++            // An incomplete or invalid update leaves the last valid mapping in use.
++        }
++    };
+     if (requireWindowFocus)
+     {
+         const char *slot = std::getenv("PS2X_HOST_CONTROLLER_SLOT");
+@@ -6273,7 +6311,10 @@
+                     else if (settingsSelection == 1)
+                         toggleDisplay = !toggleDisplay;
+                     else if (launcherUi)
+-                        std::cout << "[ae3-ui] " << launcherCommands[settingsSelection - 2] << '\n' << std::flush;
++                    {
++                        std::fputs(launcherCommands[settingsSelection - 2], stdout);
++                        std::fflush(stdout);
++                    }
+                 };
+ 
+                 // Raylib queues each press, even when its release follows in this poll.
+@@ -6323,6 +6364,24 @@
+                 ToggleBorderlessWindowed();
+         }
+ #endif
++#if defined(_WIN32) && defined(AE3_HOST_GLFW_PAD_PROBE)
++        if (liveInputBindings && (settingsOpen || wasSettingsOpen || liveInputResumePolls > 0))
++        {
++            const bool resumed = wasSettingsOpen && !settingsOpen;
++            // Keep a brief grace period for the asynchronous launcher publisher
++            // if the player resumes immediately after saving the new mapping.
++            if (resumed)
++                liveInputResumePolls = 3;
++            const auto now = std::chrono::steady_clock::now();
++            if (resumed || now >= nextLiveInputRead)
++            {
++                nextLiveInputRead = now + std::chrono::milliseconds(250);
++                refreshLiveInputBindings();
++                if (!settingsOpen && !resumed)
++                    --liveInputResumePolls;
++            }
++        }
++#endif
+         publishHostPad();
+         if (wasSettingsOpen != settingsOpen)
+             fieldPause.request(settingsOpen);

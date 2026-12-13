@@ -1,0 +1,36 @@
+--- a/ps2_vu0_form13.inc
++++ b/ps2_vu0_form13.inc
+@@ -42,16 +42,25 @@
+         return false;
+     if (budgetEnd < m_cycle || budgetEnd - m_cycle < 15u)
+         return false;
+-    for (const auto &lanes : m_vfReady)
+-        for (uint64_t ready : lanes)
++    if (m_cycle == 0u)
++    {
++        if (vu0HasReadyAfterZero(m_vfReady) || vu0HasReadyAfterZero(m_viReady) ||
++            vu0HasReadyAfterZero(m_accReady))
++            return false;
++    }
++    else
++    {
++        for (const auto &lanes : m_vfReady)
++            for (uint64_t ready : lanes)
++                if (ready > m_cycle)
++                    return false;
++        for (uint64_t ready : m_viReady)
+             if (ready > m_cycle)
+                 return false;
+-    for (uint64_t ready : m_viReady)
+-        if (ready > m_cycle)
+-            return false;
+-    for (uint64_t ready : m_accReady)
+-        if (ready > m_cycle)
+-            return false;
++        for (uint64_t ready : m_accReady)
++            if (ready > m_cycle)
++                return false;
++    }
+ 
+     const uint64_t entryCycle = m_cycle, entrySequence = m_nextWriteSequence;
+     static constexpr std::array<uint32_t, 4> kVf0{0u, 0u, 0u, 0x3f800000u};

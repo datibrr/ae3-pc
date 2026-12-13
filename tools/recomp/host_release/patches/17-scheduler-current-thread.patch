@@ -1,0 +1,102 @@
+--- a/ae3_objects/EeScheduler/d00/worker_overlap2/EeScheduler.cpp
++++ b/ae3_objects/EeScheduler/d00/worker_overlap2/EeScheduler.cpp
+@@ -945,8 +945,37 @@
+ {
+ }
+ 
++namespace current_thread_cache
++{
++// Thread-map nodes are stable until erase or clear. The generation also
++// disqualifies cached entries when a scheduler's address is reused.
++std::atomic<uint64_t> generation{0};
++thread_local const EeScheduler *executor = nullptr;
++struct Entry
++{
++    const EeScheduler *scheduler = nullptr;
++    int id = 0;
++    GuestThread *thread = nullptr;
++    uint64_t generation = ~uint64_t{0};
++};
++thread_local Entry entry;
++struct ExecutorScope
++{
++    explicit ExecutorScope(const EeScheduler *scheduler) noexcept : previous(executor)
++    {
++        executor = scheduler;
++    }
++
++    ~ExecutorScope() { executor = previous; }
++
++    const EeScheduler *previous;
++};
++inline void invalidate() noexcept { generation.fetch_add(1u, std::memory_order_relaxed); }
++} // namespace current_thread_cache
++
+ EeScheduler::~EeScheduler()
+ {
++    current_thread_cache::invalidate();
+     requestStop();
+ }
+ 
+@@ -958,6 +987,7 @@
+     m_rdram = rdram;
+     captureStatus(m_runtime, mainContext);
+     m_readyQueues = {};
++    current_thread_cache::invalidate();
+     m_threads.clear();
+     m_semaphores.clear();
+     m_eventFlags.clear();
+@@ -1028,6 +1058,7 @@
+     ae3_frame_cost_hooks::executorEnter();
+     ae3_frame_cost_hooks::ExecutorExit costExit;
+     assertExecutor();
++    const current_thread_cache::ExecutorScope threadCacheScope(this);
+     if (auto *hostPause = ae3::host::executorFieldPause)
+         hostPause->bind(m_eventMutex, m_eventCv, m_stopRequested);
+     ResearchIrqOwnerTrace researchIrqOwnerTrace(*this);
+@@ -1709,6 +1740,7 @@
+     }
+     if (auto *trace = researchIrqOwnerTraceFor(this))
+         trace->cancelOwner(it->second);
++    current_thread_cache::invalidate();
+     m_threads.erase(it);
+     publishSnapshot();
+     return KE_OK;
+@@ -1773,6 +1805,7 @@
+     m_currentThreadId = 0;
+     if (deleteThreadRecord && id != kMainThreadId)
+     {
++        current_thread_cache::invalidate();
+         m_threads.erase(id);
+     }
+     if (ownedStack != 0u)
+@@ -2762,12 +2795,27 @@
+ 
+ GuestThread *EeScheduler::currentThread()
+ {
+-    return thread(m_currentThreadId);
++    using namespace current_thread_cache;
++    const int id = m_currentThreadId;
++    if (executor != this)
++        return thread(id);
++    if (id != 0 && entry.scheduler == this && entry.id == id &&
++        entry.generation == generation.load(std::memory_order_relaxed))
++        return entry.thread;
++    GuestThread *found = thread(id);
++    if (found != nullptr)
++        entry = Entry{this, id, found, generation.load(std::memory_order_relaxed)};
++    return found;
+ }
+ 
+ const GuestThread *EeScheduler::currentThread() const
+ {
+-    return thread(m_currentThreadId);
++    using namespace current_thread_cache;
++    const int id = m_currentThreadId;
++    if (executor == this && id != 0 && entry.scheduler == this && entry.id == id &&
++        entry.generation == generation.load(std::memory_order_relaxed))
++        return entry.thread;
++    return thread(id);
+ }
+ 
+ int EeScheduler::currentThreadId() const noexcept

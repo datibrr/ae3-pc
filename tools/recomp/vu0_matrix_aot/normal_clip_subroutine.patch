@@ -1,0 +1,136 @@
+--- a/ps2_vu0_hot_blocks.inc
++++ b/ps2_vu0_hot_blocks.inc
+@@ -29,6 +29,115 @@
+         (program == 2u && std::memcmp(vuCode + 0x4b0u, body2, sizeof(body2))) ||
+         (program != 0u && std::memcmp(vuCode + 0x640u, body3, sizeof(body3)))) return false;
+     ps2x::research::vu0::hotblocks::entered(program);
++// Both admitted callers enter this precise sixteen-pair subroutine once.
++// The JR reads VI15 and the final pair is its delay slot.
++const auto tryNormalMatrixSubroutine = [&](uint32_t returnAddress) -> bool
++{
++    static_assert(kFmacLatency == 4u);
++    if (m_state.pc != 0x640u || m_state.branchPending || m_viBranchBackupValid ||
++        static_cast<uint32_t>(m_state.vi[15]) != returnAddress / 8u)
++        return false;
++    for (const auto &entry : m_flagPipeline)
++        if (entry.valid)
++            return false;
++
++    const auto zero = _mm_setzero_si128();
++    const auto magnitudeMask = _mm_set1_epi32(INT32_MAX);
++    const auto exponentMask = _mm_set1_epi32(0x7f800000);
++    __m128i reject = zero;
++    // Same normal range as the independent 0000 block, including signed zero.
++    const auto normalize = [&](__m128 input)
++    {
++        const auto bits = _mm_castps_si128(input);
++        const auto e = _mm_and_si128(bits, exponentMask);
++        const auto isZero = _mm_cmpeq_epi32(e, zero);
++        reject = _mm_or_si128(reject, _mm_andnot_si128(isZero,
++            _mm_or_si128(_mm_cmpgt_epi32(_mm_set1_epi32(96 << 23), e),
++                         _mm_cmpgt_epi32(e, _mm_set1_epi32(157 << 23)))));
++        return _mm_castsi128_ps(_mm_andnot_si128(_mm_and_si128(isZero, magnitudeMask), bits));
++    };
++    __m128 basis[4], inputs[4];
++    for (unsigned i = 0; i < 4; ++i)
++    {
++        basis[i] = normalize(_mm_loadu_ps(m_state.vf[4 + i]));
++        inputs[i] = normalize(_mm_loadu_ps(m_state.vf[11 - i]));
++    }
++    if (_mm_movemask_ps(_mm_castsi128_ps(reject)))
++        return false;
++
++    float columns[4][4], finalAcc[4];
++    uint8_t mac[16]{}, status[16]{};
++    {
++        const Ps2VuForm13Rounding rounding;
++        unsigned issue = 0;
++        const auto flags = [&](__m128 value)
++        {
++            const auto bits = _mm_castps_si128(value);
++            const auto zeroes = _mm_cmpeq_epi32(_mm_and_si128(bits, magnitudeMask), zero);
++            const auto lanes = [](__m128i v) {
++                return static_cast<unsigned>(_mm_movemask_ps(_mm_castsi128_ps(
++                    _mm_shuffle_epi32(v, _MM_SHUFFLE(0, 1, 2, 3)))));
++            };
++            const auto z = lanes(zeroes), s = lanes(bits);
++            mac[issue] = static_cast<uint8_t>(z | (s << 4u));
++            status[issue++] = static_cast<uint8_t>((z != 0u ? 1u : 0u) | (s != 0u ? 2u : 0u));
++            return value;
++        };
++        __m128 acc{};
++        for (unsigned i = 0; i < 4; ++i)
++        {
++            const auto v = inputs[i];
++            acc = flags(_mm_mul_ps(basis[0], _mm_shuffle_ps(v, v, _MM_SHUFFLE(0, 0, 0, 0))));
++            acc = flags(_mm_add_ps(acc,
++                _mm_mul_ps(basis[1], _mm_shuffle_ps(v, v, _MM_SHUFFLE(1, 1, 1, 1)))));
++            acc = flags(_mm_add_ps(acc,
++                _mm_mul_ps(basis[2], _mm_shuffle_ps(v, v, _MM_SHUFFLE(2, 2, 2, 2)))));
++            const auto output = flags(_mm_add_ps(acc,
++                _mm_mul_ps(basis[3], _mm_shuffle_ps(v, v, _MM_SHUFFLE(3, 3, 3, 3)))));
++            _mm_storeu_ps(columns[i], output);
++        }
++        _mm_storeu_ps(finalAcc, acc);
++    }
++
++    const uint64_t start = m_cycle;
++    // Branch and delay-pair have no intervening register or flag consumer.
++    // In the early queue, issue 0 through 12 retire by cycle start + 16.
++    uint32_t sticky = 0u;
++    for (unsigned i = 0; i <= 12u; ++i)
++        sticky |= status[i];
++    m_state.status = (m_state.status & 0xff0u) | status[12] | (sticky << 6u);
++    m_state.mac = mac[12];
++    m_flagPipeline[0] = {};
++    for (unsigned i = 13u; i < 16u; ++i)
++    {
++        auto &entry = m_flagPipeline[i % 4u];
++        entry = {};
++        entry.valid = entry.writesMac = entry.writesStatus = true;
++        entry.issueCycle = start + i;
++        entry.readyCycle = start + i + kFmacLatency;
++        entry.mac = mac[i];
++        entry.status = status[i];
++    }
++    for (unsigned i = 0; i < 4; ++i)
++        std::memcpy(m_state.vf[15u - i], columns[i], 16);
++    std::memcpy(m_state.acc, finalAcc, 16);
++    m_state.accOverflow = static_cast<uint8_t>(m_state.accOverflow & ~15u);
++
++    m_state.pc = 0x6b0u;
++    m_cycle = start + 14u;
++    m_state.cycles = m_cycle;
++    m_currentUpperInstruction = 0x01e830beu;
++    execLower(0x48007800u, vuData, dataSize, gs, memory, 0x01e830beu);
++    m_state.pc = m_state.branchTarget & microAddressMask();
++    m_state.branchPending = false;
++    m_state.branchDelay = 0;
++    m_viBranchBackupValid = false;
++    m_currentUpperInstruction = 0x01e83b0bu;
++    m_cycle = start + 16u;
++    m_state.cycles = m_cycle;
++    return true;
++};
++
+ // 0348 only, inside tryVu0HotBlocks after all unchanged entry guards and entered(program).
+ // Straight program order; arithmetic, CLIP, FCGET and branches stay the original
+ // execUpper/execLower. Only the timing bookkeeping changes: every pair issues without
+@@ -108,6 +217,8 @@
+         pairEnd();
+         tick();
+     }
++    if (tryNormalMatrixSubroutine(0x368u))
++        goto clip0348_L_0368;
+     clip0348_L_0640: {
+         const uint8_t oldOverflow = m_state.accOverflow;
+         execUpper(0x01eb21bcu);
+@@ -1121,6 +1232,8 @@
+         pairEnd();
+         tick();
+     }
++    if (tryNormalMatrixSubroutine(0x4d0u))
++        goto L_04d0;
+     L_0640: {
+         const uint8_t oldOverflow = m_state.accOverflow;
+         execUpper(0x01eb21bcu);

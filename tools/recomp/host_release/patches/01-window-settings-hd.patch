@@ -1,0 +1,446 @@
+--- a/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
++++ b/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
+@@ -2,6 +2,7 @@
+ #include "ps2_runtime.h"
+ #include "gs_transfer_binding.h"
+ #include "d1_worker_overlap.h"
++#include "host_field_pause.h"
+ #include <chrono>
+ #include <cstdio>
+ #include "../../d11/ps2_vu1_gif_owner.cpp"
+@@ -1783,6 +1784,15 @@
+ // Host presentation only: the guest PCRTC image (e.g. 512x512 PAL) is stretched into a centered
+ // 4:3 rectangle like on a TV. Guest buffers and research captures stay unscaled.
+ static constexpr float HOST_DISPLAY_ASPECT = 4.0f / 3.0f;
++// The D3D11 bridge only publishes RGBA8 surfaces through this same bound.
++static constexpr uint32_t MAX_HOST_FRAME_DIMENSION = 4096;
++
++static bool validHostFrame(uint32_t width, uint32_t height, size_t byteCount)
++{
++    return width != 0u && height != 0u &&
++           width <= MAX_HOST_FRAME_DIMENSION && height <= MAX_HOST_FRAME_DIMENSION &&
++           byteCount == static_cast<size_t>(width) * height * 4u;
++}
+ struct ElfHeader
+ {
+     uint32_t magic;
+@@ -2316,8 +2326,7 @@
+             m_status[index] = "failed";
+             try
+             {
+-                if (width == 0u || height == 0u || width > FB_WIDTH || height > FB_HEIGHT ||
+-                    prepared.size() != static_cast<uint64_t>(width) * height * 4u)
++                if (!validHostFrame(width, height, prepared.size()))
+                     throw std::runtime_error("Invalid prepared RGBA dimensions or byte count");
+                 // Freeze exactly the already composed image, including alpha.
+                 // No extra copyLatched/latch/Flush/Present/DMA/raster operation.
+@@ -2503,9 +2512,7 @@
+                                                              &displayFbp, &sourceFbp, &preferred))
+             {
+                 provenance = gs_presentation_provenance::copiedFor(&runtime.gs());
+-                // Existing host presentation capacity is 640 x 512 RGBA8.
+-                if (width == 0u || height == 0u || width > FB_WIDTH || height > FB_HEIGHT ||
+-                    pixels.size() != static_cast<uint64_t>(width) * height * 4u)
++                if (!validHostFrame(width, height, pixels.size()))
+                     throw std::runtime_error("Invalid native-frame dimensions or RGBA byte count");
+                 for (size_t offset = 3u; offset < pixels.size(); offset += 4u)
+                 {
+@@ -2823,7 +2830,7 @@
+             outHeight = s_lastHeight;
+             return;
+         }
+-        Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, MAGENTA);
++        Image blank = GenImageColor(tex.width, tex.height, MAGENTA);
+         UpdateTexture(tex, blank.data);
+         UnloadImage(blank);
+         outWidth = FB_WIDTH;
+@@ -2831,6 +2838,29 @@
+         s_lastWidth = outWidth;
+         s_lastHeight = outHeight;
+         return;
++    }
++
++    if (!validHostFrame(width, height, s_scratch.size()))
++    {
++        std::cerr << "Invalid host GS frame dimensions or RGBA byte count\n";
++        rt->requestStop();
++        return;
++    }
++    if (width > static_cast<uint32_t>(tex.width) || height > static_cast<uint32_t>(tex.height))
++    {
++        const int textureWidth = std::max(tex.width, static_cast<int>(width));
++        const int textureHeight = std::max(tex.height, static_cast<int>(height));
++        Image blank = GenImageColor(textureWidth, textureHeight, BLANK);
++        const Texture2D resized = blank.data ? LoadTextureFromImage(blank) : Texture2D{};
++        UnloadImage(blank);
++        if (resized.id == 0)
++        {
++            std::cerr << "Could not allocate the host GS texture\n";
++            rt->requestStop();
++            return;
++        }
++        UnloadTexture(tex);
++        tex = resized;
+     }
+ 
+     if (checkpoints)
+@@ -2862,28 +2892,20 @@
+     s_lastWidth = width;
+     s_lastHeight = height;
+ 
+-    std::fill(s_uploadBuffer.begin(), s_uploadBuffer.end(), 0u);
+-    if (!s_scratch.empty() && width != 0u && height != 0u)
+-    {
+-        const uint32_t copyWidth = std::min<uint32_t>(width, FB_WIDTH);
+-        const uint32_t copyHeight = std::min<uint32_t>(height, FB_HEIGHT);
+-        const size_t srcRowBytes = static_cast<size_t>(width) * 4u;
+-        const size_t dstRowBytes = static_cast<size_t>(FB_WIDTH) * 4u;
+-        const size_t copyRowBytes = static_cast<size_t>(copyWidth) * 4u;
+-        for (uint32_t y = 0; y < copyHeight; ++y)
+-        {
+-            const size_t srcOffset = static_cast<size_t>(y) * srcRowBytes;
+-            const size_t dstOffset = static_cast<size_t>(y) * dstRowBytes;
+-            if (srcOffset + copyRowBytes > s_scratch.size() ||
+-                dstOffset + copyRowBytes > s_uploadBuffer.size())
+-            {
+-                break;
+-            }
+-            std::memcpy(s_uploadBuffer.data() + dstOffset, s_scratch.data() + srcOffset, copyRowBytes);
+-        }
+-    }
+-
+-    UpdateTexture(tex, s_uploadBuffer.data());
++    const size_t srcRowBytes = static_cast<size_t>(width) * 4u;
++    const size_t dstRowBytes = static_cast<size_t>(tex.width) * 4u;
++    if (srcRowBytes == dstRowBytes && height == static_cast<uint32_t>(tex.height))
++    {
++        UpdateTexture(tex, s_scratch.data());
++    }
++    else
++    {
++        s_uploadBuffer.resize(dstRowBytes * static_cast<size_t>(tex.height));
++        std::fill(s_uploadBuffer.begin(), s_uploadBuffer.end(), 0u);
++        for (uint32_t y = 0; y < height; ++y)
++            std::memcpy(s_uploadBuffer.data() + y * dstRowBytes, s_scratch.data() + y * srcRowBytes, srcRowBytes);
++        UpdateTexture(tex, s_uploadBuffer.data());
++    }
+     outWidth = width;
+     outHeight = height;
+ }
+@@ -5666,12 +5688,32 @@
+ 
+     ps2xResearchVuBoundaryConfigure(this);
+ 
++    ae3::host::FieldPause fieldPause;
++    bool hostSettingsEnabled = false;
++    bool settingsOpen = false;
++#if defined(_WIN32)
++    const char *settingsOption = std::getenv("PS2X_HOST_SETTINGS");
++    hostSettingsEnabled = settingsOption && std::strcmp(settingsOption, "1") == 0 &&
++                          requireWindowFocus && !captureAtVBlank && !std::getenv("PS2X_RESEARCH_TEMPO_SESSION");
++    ae3::host::SettingsPadGate settingsPad;
++    int settingsSelection = 0;
++    Rectangle settingsButtons[2]{};
++#endif
++
+     const auto publishHostPad = [&]
+     {
+ #if defined(PLATFORM_VITA)
+         padHost.publishHostInput();
+ #else
+-        padHost.publishHostInput(!requireWindowFocus || IsWindowFocused());
++        bool acceptLiveInput = !requireWindowFocus || IsWindowFocused();
++#if defined(_WIN32)
++        if (hostSettingsEnabled)
++        {
++            const bool menuKeyDown = IsKeyDown(KEY_ENTER) || IsKeyDown(KEY_UP) || IsKeyDown(KEY_DOWN);
++            acceptLiveInput = settingsPad.allow(settingsOpen, IsKeyDown(KEY_ESCAPE), menuKeyDown) && acceptLiveInput;
++        }
++#endif
++        padHost.publishHostInput(acceptLiveInput);
+ #endif
+     };
+ 
+@@ -5724,6 +5766,7 @@
+             const d1_batch::HookScope d1Binding(d1Hooks);
+             m_eeScheduler->reset(m_memory.getRDRAM(), m_cpuContext);
+             m_iopHost->startConfiguredColdIopBoot();
++            ae3::host::executorFieldPause = hostSettingsEnabled ? &fieldPause : nullptr;
+             m_eeScheduler->run();
+             d1_batch::finishPrefix(d1_batch::Fence::Shutdown);
+             ps2x::iop::research::rethrowDeferredFailure();
+@@ -5804,9 +5847,77 @@
+         {
+             m_debugUiDrawCallback(*this, m_debugUiUserData);
+         }
++#if defined(_WIN32)
++        if (settingsOpen)
++        {
++            DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Color{0, 0, 0, 150});
++            const float panelWidth = std::min(400.0f, std::max(80.0f, screenWidth - 24.0f));
++            const float panelX = (screenWidth - panelWidth) * 0.5f;
++            const float panelY = std::max(0.0f, (screenHeight - 170.0f) * 0.5f);
++            DrawRectangleRec(Rectangle{panelX, panelY, panelWidth, 170.0f}, Color{25, 30, 39, 255});
++            DrawText("Einstellungen", static_cast<int>(panelX + 16.0f), static_cast<int>(panelY + 13.0f), 21, WHITE);
++            const bool fullscreen = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
++            const char *labels[] = {"Fortsetzen", fullscreen ? "Anzeige: Vollbild (F11)" : "Anzeige: Fenster (F11)"};
++            for (int button = 0; button < 2; ++button)
++            {
++                settingsButtons[button] = {panelX + 16.0f, panelY + 53.0f + 50.0f * button, panelWidth - 32.0f, 42.0f};
++                const Rectangle &bounds = settingsButtons[button];
++                DrawRectangleRec(bounds, button == settingsSelection ? Color{64, 97, 140, 255} : Color{41, 52, 65, 255});
++                DrawText(labels[button], static_cast<int>(bounds.x + 10.0f), static_cast<int>(bounds.y + 11.0f), 18, WHITE);
++            }
++        }
++#endif
+         EndDrawing();
+         // EndDrawing already polled Raylib input on this UI thread.
++        const bool wasSettingsOpen = settingsOpen;
++#if defined(_WIN32)
++        if (IsWindowFocused() && !IsWindowState(FLAG_WINDOW_HIDDEN))
++        {
++            bool toggleDisplay = IsKeyPressed(KEY_F11);
++            if (hostSettingsEnabled)
++            {
++                bool escapePressed = false;
++                // Read the press queue so a down/up pair in one poll still opens the dialog.
++                for (int key = GetKeyPressed(); key != 0; key = GetKeyPressed())
++                    escapePressed = escapePressed || key == KEY_ESCAPE;
++
++                if (escapePressed)
++                {
++                    settingsOpen = !settingsOpen;
++                    settingsSelection = 0;
++                }
++                else if (settingsOpen)
++                {
++                    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_DOWN))
++                        settingsSelection = 1 - settingsSelection;
++
++                    bool activate = IsKeyPressed(KEY_ENTER);
++                    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
++                    {
++                        for (int button = 0; button < 2; ++button)
++                        {
++                            if (CheckCollisionPointRec(GetMousePosition(), settingsButtons[button]))
++                            {
++                                settingsSelection = button;
++                                activate = true;
++                            }
++                        }
++                    }
++                    if (activate && settingsSelection == 0)
++                        settingsOpen = false;
++                    if (activate && settingsSelection == 1)
++                        toggleDisplay = true;
++                }
++                if (wasSettingsOpen && !settingsOpen)
++                    settingsPad.holdUntilRelease();
++            }
++            if (toggleDisplay)
++                ToggleBorderlessWindowed();
++        }
++#endif
+         publishHostPad();
++        if (wasSettingsOpen != settingsOpen)
++            fieldPause.request(settingsOpen);
+ 
+         if (WindowShouldClose())
+         {
+--- a/ae3_objects/EeScheduler/d00/worker_overlap2/EeScheduler.cpp
++++ b/ae3_objects/EeScheduler/d00/worker_overlap2/EeScheduler.cpp
+@@ -1,4 +1,5 @@
+ #include "d1_worker_overlap.h"
++#include "host_field_pause.h"
+ #include "../research/ae3_frame_cost_hooks.h"
+ #include "runtime/ee_scheduler.h"
+ #include "../research/ae3_warm_checkpoint.h"
+@@ -1026,6 +1027,8 @@
+     ae3_frame_cost_hooks::executorEnter();
+     ae3_frame_cost_hooks::ExecutorExit costExit;
+     assertExecutor();
++    if (auto *hostPause = ae3::host::executorFieldPause)
++        hostPause->bind(m_eventMutex, m_eventCv, m_stopRequested);
+     ResearchIrqOwnerTrace researchIrqOwnerTrace(*this);
+     m_running.store(true, std::memory_order_release);
+ 
+@@ -1460,9 +1463,7 @@
+ 
+ void EeScheduler::requestStop()
+ {
+-    m_stopRequested.store(true, std::memory_order_release);
+-    m_checkpointPending.store(true, std::memory_order_release);
+-    m_eventCv.notify_all();
++    ae3::host::requestExecutorStop(m_eventMutex, m_eventCv, m_stopRequested, m_checkpointPending);
+ }
+ 
+ void EeScheduler::postEvent(EeEvent event)
+@@ -3528,11 +3529,13 @@
+                 const auto &events = *static_cast<const std::vector<ScheduledEvent> *>(batch);
+                 observeEventBatch(writer, prefix, events, index);
+             });
++        bool reachedFieldBoundary = false;
+         for (; drain.index < due.size(); ++drain.index)
+         {
+             ScheduledEvent &scheduled = due[drain.index];
+             if (scheduled.event.type == EeEventType::VBlankStart)
+             {
++                reachedFieldBoundary = true;
+                 if (ps2x::timing::kGuestPal50Hz && (m_runtime.memory().gs().smode2 & 1ull) != 0ull)
+                 {
+                     scheduleEvent(scheduled.deadlineCycle + kGsVSyncDelayCycles,
+@@ -3547,6 +3550,12 @@
+                               EeEvent{EeEventType::VBlankStart, 0, 0});
+             }
+             processEvent(scheduled.event);
++        }
++        if (reachedFieldBoundary && ae3::host::executorFieldPause)
++        {
++            ae3::host::executorFieldPause->waitAtBoundary(m_deadlines);
++            if (m_stopRequested.load(std::memory_order_acquire))
++                return;
+         }
+     }
+ }
+--- a/ps2xRuntime/src/lib/ps2_spu2_pcm_output.h
++++ b/ps2xRuntime/src/lib/ps2_spu2_pcm_output.h
+@@ -1,4 +1,6 @@
+ #pragma once
++
++#include "host_field_pause.h"
+ #include "ps2_host_backend.h"
+ #include "../../../ps2xIOP/src/emulator/core/iop_spu2_pcm_host.h"
+ #include <algorithm>
+@@ -38,6 +40,11 @@
+ 
+         size_t render(float *output, unsigned frameCount) noexcept
+         {
++            if (ae3::host::fieldPcmPaused.load(std::memory_order_acquire))
++            {
++                std::fill_n(output, static_cast<size_t>(frameCount) * 2u, 0.0f);
++                return 0u;
++            }
+             const uint64_t read = m_read.load(std::memory_order_relaxed);
+             const uint64_t write = m_write.load(std::memory_order_acquire);
+             const size_t count = std::min<size_t>(static_cast<size_t>(write - read), frameCount);
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host_field_pause.h
+@@ -0,0 +1,118 @@
++#pragma once
++
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <mutex>
++
++namespace ae3::host
++{
++inline std::atomic<bool> fieldPcmPaused{false};
++
++class SettingsPadGate
++{
++public:
++    void holdUntilRelease() noexcept { m_waitingForRelease = true; }
++
++    [[nodiscard]] bool allow(bool settingsOpen, bool escapeDown, bool menuKeyDown) noexcept
++    {
++        if (!escapeDown && !menuKeyDown)
++            m_waitingForRelease = false;
++        return !settingsOpen && !escapeDown && !m_waitingForRelease;
++    }
++
++private:
++    bool m_waitingForRelease = false;
++};
++
++// Bound for an optional interactive run. The scheduler continues to own the
++// existing mutex, wake condition and stop flag.
++class FieldPause
++{
++public:
++    using Clock = std::chrono::steady_clock;
++
++    void bind(std::mutex &eventMutex, std::condition_variable &eventReady,
++              const std::atomic<bool> &stopping)
++    {
++        std::lock_guard lock(m_bindingMutex);
++        m_eventMutex = &eventMutex;
++        m_eventReady = &eventReady;
++        m_stopping = &stopping;
++    }
++
++    void request(bool pause)
++    {
++        std::lock_guard binding(m_bindingMutex);
++        if (!m_eventMutex)
++        {
++            // The window can request a pause before the guest starts its run.
++            m_requested.store(pause, std::memory_order_release);
++            return;
++        }
++        {
++            std::lock_guard lock(*m_eventMutex);
++            m_requested.store(pause, std::memory_order_release);
++        }
++        m_eventReady->notify_all();
++    }
++
++    [[nodiscard]] bool paused() const noexcept
++    {
++        return m_paused.load(std::memory_order_acquire);
++    }
++
++    // Called after the complete due batch containing VBlankStart. Only the
++    // host deadlines shift, with the existing event mutex held.
++    template <class ScheduledEvents>
++    Clock::duration waitAtBoundary(ScheduledEvents &deadlines)
++    {
++        if (!m_requested.load(std::memory_order_acquire))
++            return {};
++
++        std::unique_lock lock(*m_eventMutex);
++        if (!m_requested.load(std::memory_order_relaxed) || m_stopping->load(std::memory_order_acquire))
++            return {};
++
++        const auto started = Clock::now();
++        fieldPcmPaused.store(true, std::memory_order_release);
++        m_paused.store(true, std::memory_order_release);
++        m_eventReady->notify_all();
++        m_eventReady->wait(lock, [&] {
++            return !m_requested.load(std::memory_order_relaxed) || m_stopping->load(std::memory_order_acquire);
++        });
++        Clock::duration elapsed{};
++        if (!m_stopping->load(std::memory_order_acquire))
++        {
++            elapsed = Clock::now() - started;
++            for (auto &deadline : deadlines)
++                deadline.hostDeadline += elapsed;
++        }
++        fieldPcmPaused.store(false, std::memory_order_release);
++        m_paused.store(false, std::memory_order_release);
++        return elapsed;
++    }
++
++private:
++    std::mutex m_bindingMutex;
++    std::mutex *m_eventMutex = nullptr;
++    std::condition_variable *m_eventReady = nullptr;
++    const std::atomic<bool> *m_stopping = nullptr;
++    std::atomic<bool> m_requested{false};
++    std::atomic<bool> m_paused{false};
++};
++
++inline thread_local FieldPause *executorFieldPause = nullptr;
++
++// Updating the predicate under the same mutex closes the stop-versus-wait gap.
++inline void requestExecutorStop(std::mutex &eventMutex, std::condition_variable &eventReady,
++                                std::atomic<bool> &stopping, std::atomic<bool> &checkpointPending)
++{
++    {
++        std::lock_guard lock(eventMutex);
++        stopping.store(true, std::memory_order_release);
++        checkpointPending.store(true, std::memory_order_release);
++    }
++    eventReady.notify_all();
++}
++}

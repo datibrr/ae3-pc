@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "original_sha256": "fcbab5c3a93267ee10dd0ab955d7daea93a9d1f84e2a508ea5aeeeaeb251bfd2",
+  "original_bytes": 12578067,
+  "filtered": {
+    "bytes": 12454662,
+    "sha256": "6ef6b5902c5d2fc44cd20a5a8d16b127f88a78d79acb183d20586a7b75243c26"
+  },
+  "files_count": 2518,
+  "removed_files": [
+    {
+      "path": "3rdparty/winpixeventruntime/CMakeLists.txt",
+      "bytes": 295,
+      "sha256": "82c3dbff24e19f819a8a2585f697795ab3865e9451b084fc15cc9fc9b94f720e"
+    },
+    {
+      "path": "3rdparty/winpixeventruntime/WinPixEventRuntime.props",
+      "bytes": 1833,
+      "sha256": "bfd916f11ae75c38034114f71524285faf3dbebc018e6d6d62a14e533c94ba26"
+    },
+    {
+      "path": "3rdparty/winpixeventruntime/bin/WinPixEventRuntime.dll",
+      "bytes": 57040,
+      "sha256": "bf87308d05a7c00b35071093831e404b4153a2cb61697522db82ed068204f5c1"
+    },
+    {
+      "path": "3rdparty/winpixeventruntime/include/WinPixEventRuntime/PIXEvents.h",
+      "bytes": 22461,
+      "sha256": "6fb803b3328e23b56c105205ed9b810eeed6eaf0fd359fac1e882a6553252f66"
+    },
+    {
+      "path": "3rdparty/winpixeventruntime/include/WinPixEventRuntime/PIXEventsCommon.h",
+      "bytes": 20982,
+      "sha256": "bef403f3c38a62b85ff8d9a8d2876cd1434d6cda92708260fffd9589f3821645"
+    },
+    {
+      "path": "3rdparty/winpixeventruntime/include/WinPixEventRuntime/pix3.h",
+      "bytes": 6515,
+      "sha256": "4926584058def9cc77f3b2d07fe75f35dffbba4e2b77d62ff44424beb8550785"
+    },
+    {
+      "path": "3rdparty/winpixeventruntime/include/WinPixEventRuntime/pix3_win.h",
+      "bytes": 13168,
+      "sha256": "146c3c268121f9a1edbb50596902ebb806eb14e51975858ac5f5810f832585df"
+    },
+    {
+      "path": "3rdparty/winpixeventruntime/lib/WinPixEventRuntime.lib",
+      "bytes": 6230,
+      "sha256": "a35d88f0f523bb7c30b1587be5a2eba12ce0844d584ed42b6f378a837c297920"
+    }
+  ]
+}

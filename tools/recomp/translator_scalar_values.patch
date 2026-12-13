@@ -1,0 +1,44 @@
+--- a/ps2xRecomp/src/lib/fpu_translator.cpp
++++ b/ps2xRecomp/src/lib/fpu_translator.cpp
+@@ -53,12 +53,20 @@
+             case COP1_S_MUL:
+                 return fmt::format("ctx->f[{}] = FPU_MUL_S(ctx->f[{}], ctx->f[{}]);", fd, fs, ft);
+             case COP1_S_DIV:
+-                return fmt::format("if (ctx->f[{}] == 0.0f) {{ ctx->fcr31 |= 0x100000; /* DZ flag */ "
+-                                   "ctx->f[{}] = copysignf(INFINITY, ctx->f[{}] * 0.0f); }} "
+-                                   "else ctx->f[{}] = ctx->f[{}] / ctx->f[{}];",
+-                                   ft, fd, fs, fd, fs, ft);
++                return fmt::format("{{ extern float Ps2EeDivS(float, float); "
++                                   "extern uint32_t Ps2EeDivFcr31(uint32_t, uint32_t, uint32_t); "
++                                   "uint32_t fsBits, ftBits; "
++                                   "std::memcpy(&fsBits, &ctx->f[{}], sizeof(fsBits)); "
++                                   "std::memcpy(&ftBits, &ctx->f[{}], sizeof(ftBits)); "
++                                   "ctx->fcr31 = Ps2EeDivFcr31(ctx->fcr31, fsBits, ftBits); "
++                                   "ctx->f[{}] = Ps2EeDivS(ctx->f[{}], ctx->f[{}]); }}",
++                                   fs, ft, fd, fs, ft);
+             case COP1_S_SQRT:
+-                return fmt::format("ctx->f[{}] = FPU_SQRT_S(ctx->f[{}]);", fd, fs);
++                return fmt::format("{{ extern float Ps2EeSqrtS(float); "
++                                   "extern uint32_t Ps2EeSqrtFcr31(uint32_t, uint32_t); "
++                                   "uint32_t ftBits; std::memcpy(&ftBits, &ctx->f[{}], sizeof(ftBits)); "
++                                   "ctx->fcr31 = Ps2EeSqrtFcr31(ctx->fcr31, ftBits); "
++                                   "ctx->f[{}] = Ps2EeSqrtS(ctx->f[{}]); }}", ft, fd, ft);
+             case COP1_S_ABS:
+                 return fmt::format("ctx->f[{}] = FPU_ABS_S(ctx->f[{}]);", fd, fs);
+             case COP1_S_MOV:
+@@ -82,7 +90,14 @@
+                                    "((bits & 0x80000000u) != 0u ? (-2147483647 - 1) : 2147483647); "
+                                    "std::memcpy(&ctx->f[{}], &tmp, sizeof(tmp)); }}", fs, fs, fd);
+             case COP1_S_RSQRT:
+-                return fmt::format("ctx->f[{}] = ctx->f[{}] / sqrtf(ctx->f[{}]);", fd, fs, ft);
++                return fmt::format("{{ extern float Ps2EeRsqrtS(float, float); "
++                                   "extern uint32_t Ps2EeRsqrtFcr31(uint32_t, uint32_t, uint32_t); "
++                                   "uint32_t fsBits, ftBits; "
++                                   "std::memcpy(&fsBits, &ctx->f[{}], sizeof(fsBits)); "
++                                   "std::memcpy(&ftBits, &ctx->f[{}], sizeof(ftBits)); "
++                                   "ctx->fcr31 = Ps2EeRsqrtFcr31(ctx->fcr31, fsBits, ftBits); "
++                                   "ctx->f[{}] = Ps2EeRsqrtS(ctx->f[{}], ctx->f[{}]); }}",
++                                   fs, ft, fd, fs, ft);
+             case COP1_S_ADDA:
+                 return fmt::format("FPU_SET_ACC(ctx, FPU_ADD_S(ctx->f[{}], ctx->f[{}]));", fs, ft);
+             case COP1_S_SUBA:

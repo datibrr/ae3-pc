@@ -1,0 +1,353 @@
+--- a/ps2xRecomp/include/ps2recomp/codegen_helpers.h
++++ b/ps2xRecomp/include/ps2recomp/codegen_helpers.h
+@@ -33,6 +33,11 @@
+         return fmt::format("ctx->vu0_vf[{}]", index);
+     }
+ 
++    inline std::string vuIntegerReadExpr(uint8_t index)
++    {
++        return index == 0u ? "0u" : fmt::format("ctx->vi[{}]", index);
++    }
++
+     inline std::string vuVectorWriteExpr(uint8_t index)
+     {
+         // VuTranslator provides this local sink without touching stored VF0.
+--- a/ps2xRecomp/src/lib/function_emitter.cpp
++++ b/ps2xRecomp/src/lib/function_emitter.cpp
+@@ -42,6 +42,25 @@
+         {
+             throw std::runtime_error("Callable entry has no decoded instruction: " + function.name);
+         }
++
++        // The six macro LSU forms use the existing strict hardware failure
++        // type. Emit this dependency only for affected bodies, including the
++        // combined-output path where useHeaders is false.
++        const bool hasVuMacroLsu = std::any_of(instructions.begin(), instructions.end(), [](const Instruction &inst)
++        {
++            if ((inst.raw & 0xFE000000u) != 0x4A000000u)
++                return false;
++            switch (inst.raw & 0x7FFu)
++            {
++            case 0x37Cu: case 0x37Du: case 0x37Eu: case 0x37Fu:
++            case 0x3FEu: case 0x3FFu:
++                return true;
++            default:
++                return false;
++            }
++        });
++        if (hasVuMacroLsu)
++            ss << "#include \"ps2x/iop/research_failure.h\"\n";
+ 
+         if (useHeaders)
+         {
+--- a/ps2xRecomp/src/lib/vu_translation_helpers.cpp
++++ b/ps2xRecomp/src/lib/vu_translation_helpers.cpp
+@@ -160,64 +160,118 @@
+ 
+     std::string CodeGenerator::translateVU_VMTIR(const Instruction &inst)
+     {
+-        uint8_t fsf = inst.vectorInfo.fsf;
+-        return fmt::format("{{ uint32_t bits; float src = _mm_cvtss_f32(_mm_shuffle_ps({}, {}, _MM_SHUFFLE(0,0,0,{}))); std::memcpy(&bits, &src, sizeof(bits)); ctx->vi[{}] = (uint16_t)(bits & 0xFFFF); }}",
++        const uint8_t vi = inst.rt & 0xFu;
++        if (vi == 0u)
++            return "// VMTIR write to VI0 ignored";
++        const uint8_t fsf = inst.vectorInfo.fsf;
++        return fmt::format("{{ uint32_t bits; float src = _mm_cvtss_f32(_mm_shuffle_ps({}, {}, _MM_SHUFFLE(0,0,0,{}))); std::memcpy(&bits, &src, sizeof(bits)); ctx->vi[{}] = static_cast<uint16_t>(bits); }}",
+                            codegen::vuVectorReadExpr(inst.rd),
+                            codegen::vuVectorReadExpr(inst.rd),
+-                           fsf,
+-                           inst.rt);
++                           fsf, vi);
+     }
+ 
+     std::string CodeGenerator::translateVU_VMFIR(const Instruction &inst)
+     {
+-        uint8_t dest_mask = inst.vectorInfo.vectorField;
+-        return fmt::format("{{ uint32_t tmp = (uint32_t)(int32_t)(int16_t)ctx->vi[{}]; float val; std::memcpy(&val, &tmp, sizeof(val)); "
++        const uint8_t vi = inst.rd & 0xFu;
++        const uint8_t destMask = inst.vectorInfo.vectorField;
++        return fmt::format("{{ uint32_t tmp = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>({}))); float val; std::memcpy(&val, &tmp, sizeof(tmp)); "
+                            "__m128 res = _mm_set1_ps(val); "
+-                           "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+-                           "{} = _mm_blendv_ps({}, res, _mm_castsi128_ps(mask)); }}",
+-                           inst.rd,
+-                           (dest_mask & 0x1) ? -1 : 0,
+-                           (dest_mask & 0x2) ? -1 : 0,
+-                           (dest_mask & 0x4) ? -1 : 0,
+-                           (dest_mask & 0x8) ? -1 : 0,
++                           "{} = _mm_blendv_ps({}, res, {}); }}",
++                           codegen::vuIntegerReadExpr(vi),
+                            codegen::vuVectorWriteExpr(inst.rt),
+-                           codegen::vuVectorReadExpr(inst.rt));
++                           codegen::vuVectorReadExpr(inst.rt),
++                           codegen::vuMaskExpr(destMask));
+     }
+ 
+     std::string CodeGenerator::translateVU_VILWR(const Instruction &inst)
+     {
+-        return fmt::format("{{ uint32_t addr = (uint32_t)(ctx->vi[{}] << 2) & 0x3FFC; ctx->vi[{}] = static_cast<uint16_t>(READ32(addr)); }}", inst.rd, inst.rt); // VILWR.<f> vit, (vis)
++        const uint8_t viS = inst.rd & 0xFu;
++        const uint8_t viT = inst.rt & 0xFu;
++        const uint8_t destMask = inst.vectorInfo.vectorField;
++        const std::string diagnostic = fmt::format("Strict research: VU0 macro LSU unsupported VU1 register window opcode=0x{:08X} direction=read width=32 pc=", inst.raw);
++        std::string code = fmt::format("{{ uint32_t vu0Qword = {}; "
++                                      "if ((vu0Qword & 0x400u) != 0u) throw ps2x::iop::research::UnimplementedService(std::string(\"{}\") + std::to_string(ctx->pc) + \" qword=\" + std::to_string(vu0Qword) + \" vu0_byte_address=\" + std::to_string(vu0Qword << 4)); "
++                                      "uint32_t addr = PS2_VU0_DATA_BASE + ((vu0Qword & 0xFFu) << 4); ",
++                                      codegen::vuIntegerReadExpr(viS), diagnostic);
++        for (uint32_t lane = 0u; lane < 4u; ++lane)
++        {
++            if ((destMask & (0x8u >> lane)) != 0u)
++            {
++                if (viT == 0u)
++                    code += fmt::format("static_cast<void>(READ32(addr + {}u)); ", lane * 4u);
++                else
++                    code += fmt::format("ctx->vi[{}] = static_cast<uint16_t>(READ32(addr + {}u)); ", viT, lane * 4u);
++            }
++        }
++        return code + "}";
+     }
+ 
+     std::string CodeGenerator::translateVU_VISWR(const Instruction &inst)
+     {
+-        return fmt::format("{{ uint32_t addr = (uint32_t)(ctx->vi[{}] << 2) & 0x3FFC; WRITE32(addr, (uint32_t)ctx->vi[{}]); }}", inst.rd, inst.rt); // VISWR.<f> vit, (vis)
++        const uint8_t viS = inst.rd & 0xFu;
++        const uint8_t viT = inst.rt & 0xFu;
++        const uint8_t destMask = inst.vectorInfo.vectorField;
++        const std::string diagnostic = fmt::format("Strict research: VU0 macro LSU unsupported VU1 register window opcode=0x{:08X} direction=write width=32 pc=", inst.raw);
++        std::string code = fmt::format("{{ uint32_t vu0Qword = {}; "
++                                      "if ((vu0Qword & 0x400u) != 0u) throw ps2x::iop::research::UnimplementedService(std::string(\"{}\") + std::to_string(ctx->pc) + \" qword=\" + std::to_string(vu0Qword) + \" vu0_byte_address=\" + std::to_string(vu0Qword << 4)); "
++                                      "uint32_t addr = PS2_VU0_DATA_BASE + ((vu0Qword & 0xFFu) << 4); ",
++                                      codegen::vuIntegerReadExpr(viS), diagnostic);
++        for (uint32_t lane = 0u; lane < 4u; ++lane)
++        {
++            if ((destMask & (0x8u >> lane)) != 0u)
++                code += fmt::format("WRITE32(addr + {}u, static_cast<uint32_t>({})); ", lane * 4u, codegen::vuIntegerReadExpr(viT));
++        }
++        return code + "}";
+     }
+ 
+     std::string CodeGenerator::translateVU_VIADD(const Instruction &inst)
+     {
+-        return fmt::format("ctx->vi[{}] = ctx->vi[{}] + ctx->vi[{}];", inst.sa, inst.rd, inst.rt); // vid, vis, vit
++        const uint8_t viD = inst.sa & 0xFu;
++        if (viD == 0u)
++            return "// VIADD write to VI0 ignored";
++        return fmt::format("ctx->vi[{}] = static_cast<uint16_t>({} + {});", viD,
++                           codegen::vuIntegerReadExpr(inst.rd & 0xFu),
++                           codegen::vuIntegerReadExpr(inst.rt & 0xFu));
+     }
+ 
+     std::string CodeGenerator::translateVU_VISUB(const Instruction &inst)
+     {
+-        return fmt::format("ctx->vi[{}] = ctx->vi[{}] - ctx->vi[{}];", inst.sa, inst.rd, inst.rt); // vid, vis, vit
++        const uint8_t viD = inst.sa & 0xFu;
++        if (viD == 0u)
++            return "// VISUB write to VI0 ignored";
++        return fmt::format("ctx->vi[{}] = static_cast<uint16_t>({} - {});", viD,
++                           codegen::vuIntegerReadExpr(inst.rd & 0xFu),
++                           codegen::vuIntegerReadExpr(inst.rt & 0xFu));
+     }
+ 
+     std::string CodeGenerator::translateVU_VIADDI(const Instruction &inst)
+     {
+-        int32_t imm5 = (inst.sa & 0x10) ? static_cast<int32_t>(inst.sa | ~0x1F) : static_cast<int32_t>(inst.sa);
+-        return fmt::format("ctx->vi[{}] = ctx->vi[{}] + {};", inst.rt, inst.rd, imm5); // vit, vis, imm5
++        const uint8_t viT = inst.rt & 0xFu;
++        if (viT == 0u)
++            return "// VIADDI write to VI0 ignored";
++        const int32_t imm5 = (inst.sa & 0x10) ? static_cast<int32_t>(inst.sa | ~0x1F) : static_cast<int32_t>(inst.sa);
++        return fmt::format("ctx->vi[{}] = static_cast<uint16_t>({} + {});", viT,
++                           codegen::vuIntegerReadExpr(inst.rd & 0xFu), imm5);
+     }
+ 
+     std::string CodeGenerator::translateVU_VIAND(const Instruction &inst)
+     {
+-        return fmt::format("ctx->vi[{}] = ctx->vi[{}] & ctx->vi[{}];", inst.sa, inst.rd, inst.rt); // vid, vis, vit
++        const uint8_t viD = inst.sa & 0xFu;
++        if (viD == 0u)
++            return "// VIAND write to VI0 ignored";
++        return fmt::format("ctx->vi[{}] = static_cast<uint16_t>({} & {});", viD,
++                           codegen::vuIntegerReadExpr(inst.rd & 0xFu),
++                           codegen::vuIntegerReadExpr(inst.rt & 0xFu));
+     }
+ 
+     std::string CodeGenerator::translateVU_VIOR(const Instruction &inst)
+     {
+-        return fmt::format("ctx->vi[{}] = ctx->vi[{}] | ctx->vi[{}];", inst.sa, inst.rd, inst.rt); // vid, vis, vit
++        const uint8_t viD = inst.sa & 0xFu;
++        if (viD == 0u)
++            return "// VIOR write to VI0 ignored";
++        return fmt::format("ctx->vi[{}] = static_cast<uint16_t>({} | {});", viD,
++                           codegen::vuIntegerReadExpr(inst.rd & 0xFu),
++                           codegen::vuIntegerReadExpr(inst.rt & 0xFu));
+     }
+ 
+     std::string CodeGenerator::translateVU_VCALLMS(const Instruction &inst)
+@@ -974,80 +1028,94 @@
+ 
+     std::string CodeGenerator::translateVU_VLQI(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
+-        uint8_t dest_mask = inst.vectorInfo.vectorField;
+-        return fmt::format("{{ uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+-                           "__m128 res = _mm_castsi128_ps(READ128(addr)); "
+-                           "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+-                           "{} = _mm_blendv_ps({}, res, _mm_castsi128_ps(mask)); "
+-                           "ctx->vi[{}] = (ctx->vi[{}] + 1) & 0x3FF; }}",
+-                           vis,
+-                           (dest_mask & 0x1) ? -1 : 0,
+-                           (dest_mask & 0x2) ? -1 : 0,
+-                           (dest_mask & 0x4) ? -1 : 0,
+-                           (dest_mask & 0x8) ? -1 : 0,
+-                           codegen::vuVectorWriteExpr(inst.rt),
+-                           codegen::vuVectorReadExpr(inst.rt),
+-                           vis,
+-                           vis);
++        const uint8_t vi = inst.rd & 0xFu;
++        const uint8_t vf = inst.rt;
++        const uint8_t destMask = inst.vectorInfo.vectorField;
++        std::string code = "{ ";
++        {
++            const std::string index = vi == 0u ? "0u" : fmt::format("static_cast<uint16_t>(ctx->vi[{}])", vi);
++            const std::string diagnostic = fmt::format("Strict research: VU0 macro LSU unsupported VU1 register window opcode=0x{:08X} direction=read width=128 pc=", inst.raw);
++            code += fmt::format("uint32_t vu0Qword = {}; "
++                                "if ((vu0Qword & 0x400u) != 0u) throw ps2x::iop::research::UnimplementedService(std::string(\"{}\") + std::to_string(ctx->pc) + \" qword=\" + std::to_string(vu0Qword) + \" vu0_byte_address=\" + std::to_string(vu0Qword << 4)); "
++                                "uint32_t addr = PS2_VU0_DATA_BASE + ((vu0Qword & 0xFFu) << 4); ", index, diagnostic);
++            code += fmt::format("__m128 res = _mm_castsi128_ps(READ128(addr)); "
++                                "{} = _mm_blendv_ps({}, res, {}); ",
++                                codegen::vuVectorWriteExpr(vf),
++                                codegen::vuVectorReadExpr(vf),
++                                codegen::vuMaskExpr(destMask));
++        }
++        if (vi != 0u)
++            code += fmt::format("ctx->vi[{}] = static_cast<uint16_t>(ctx->vi[{}] + 1u); ", vi, vi);
++        return code + "}";
+     }
+ 
+     std::string CodeGenerator::translateVU_VSQI(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
+-        uint8_t dest_mask = inst.vectorInfo.vectorField;
+-        return fmt::format("{{ uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+-                           "__m128i old_val = READ128(addr); "
+-                           "__m128 res = _mm_blendv_ps(_mm_castsi128_ps(old_val), {}, _mm_castsi128_ps(_mm_set_epi32({}, {}, {}, {}))); "
+-                           "WRITE128(addr, _mm_castps_si128(res)); "
+-                           "ctx->vi[{}] = (ctx->vi[{}] + 1) & 0x3FF; }}",
+-                           vis,
+-                           codegen::vuVectorReadExpr(inst.rt),
+-                           (dest_mask & 0x1) ? -1 : 0,
+-                           (dest_mask & 0x2) ? -1 : 0,
+-                           (dest_mask & 0x4) ? -1 : 0,
+-                           (dest_mask & 0x8) ? -1 : 0,
+-                           vis,
+-                           vis);
++        const uint8_t vi = inst.rt & 0xFu;
++        const uint8_t vf = inst.rd;
++        const uint8_t destMask = inst.vectorInfo.vectorField;
++        std::string code = "{ ";
++        {
++            const std::string index = vi == 0u ? "0u" : fmt::format("static_cast<uint16_t>(ctx->vi[{}])", vi);
++            const std::string diagnostic = fmt::format("Strict research: VU0 macro LSU unsupported VU1 register window opcode=0x{:08X} direction=write width=128 pc=", inst.raw);
++            code += fmt::format("uint32_t vu0Qword = {}; "
++                                "if ((vu0Qword & 0x400u) != 0u) throw ps2x::iop::research::UnimplementedService(std::string(\"{}\") + std::to_string(ctx->pc) + \" qword=\" + std::to_string(vu0Qword) + \" vu0_byte_address=\" + std::to_string(vu0Qword << 4)); "
++                                "uint32_t addr = PS2_VU0_DATA_BASE + ((vu0Qword & 0xFFu) << 4); ", index, diagnostic);
++            code += fmt::format("__m128i oldValue = READ128(addr); "
++                                "__m128 res = _mm_blendv_ps(_mm_castsi128_ps(oldValue), {}, {}); "
++                                "WRITE128(addr, _mm_castps_si128(res)); ",
++                                codegen::vuVectorReadExpr(vf),
++                                codegen::vuMaskExpr(destMask));
++        }
++        if (vi != 0u)
++            code += fmt::format("ctx->vi[{}] = static_cast<uint16_t>(ctx->vi[{}] + 1u); ", vi, vi);
++        return code + "}";
+     }
+ 
+     std::string CodeGenerator::translateVU_VLQD(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
+-        uint8_t dest_mask = inst.vectorInfo.vectorField;
+-        return fmt::format("{{ ctx->vi[{}] = (ctx->vi[{}] - 1) & 0x3FF; "
+-                           "uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+-                           "__m128 res = _mm_castsi128_ps(READ128(addr)); "
+-                           "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+-                           "{} = _mm_blendv_ps({}, res, _mm_castsi128_ps(mask)); }}",
+-                           vis,
+-                           vis,
+-                           vis,
+-                           (dest_mask & 0x1) ? -1 : 0,
+-                           (dest_mask & 0x2) ? -1 : 0,
+-                           (dest_mask & 0x4) ? -1 : 0,
+-                           (dest_mask & 0x8) ? -1 : 0,
+-                           codegen::vuVectorWriteExpr(inst.rt),
+-                           codegen::vuVectorReadExpr(inst.rt));
++        const uint8_t vi = inst.rd & 0xFu;
++        const uint8_t vf = inst.rt;
++        const uint8_t destMask = inst.vectorInfo.vectorField;
++        std::string code = "{ ";
++        if (vi != 0u)
++            code += fmt::format("ctx->vi[{}] = static_cast<uint16_t>(ctx->vi[{}] - 1u); ", vi, vi);
++        {
++            const std::string index = vi == 0u ? "0u" : fmt::format("static_cast<uint16_t>(ctx->vi[{}])", vi);
++            const std::string diagnostic = fmt::format("Strict research: VU0 macro LSU unsupported VU1 register window opcode=0x{:08X} direction=read width=128 pc=", inst.raw);
++            code += fmt::format("uint32_t vu0Qword = {}; "
++                                "if ((vu0Qword & 0x400u) != 0u) throw ps2x::iop::research::UnimplementedService(std::string(\"{}\") + std::to_string(ctx->pc) + \" qword=\" + std::to_string(vu0Qword) + \" vu0_byte_address=\" + std::to_string(vu0Qword << 4)); "
++                                "uint32_t addr = PS2_VU0_DATA_BASE + ((vu0Qword & 0xFFu) << 4); ", index, diagnostic);
++            code += fmt::format("__m128 res = _mm_castsi128_ps(READ128(addr)); "
++                                "{} = _mm_blendv_ps({}, res, {}); ",
++                                codegen::vuVectorWriteExpr(vf),
++                                codegen::vuVectorReadExpr(vf),
++                                codegen::vuMaskExpr(destMask));
++        }
++        return code + "}";
+     }
+ 
+     std::string CodeGenerator::translateVU_VSQD(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
+-        uint8_t dest_mask = inst.vectorInfo.vectorField;
+-        return fmt::format("{{ ctx->vi[{}] = (ctx->vi[{}] - 1) & 0x3FF; "
+-                           "uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+-                           "__m128i old_val = READ128(addr); "
+-                           "__m128 res = _mm_blendv_ps(_mm_castsi128_ps(old_val), {}, _mm_castsi128_ps(_mm_set_epi32({}, {}, {}, {}))); "
+-                           "WRITE128(addr, _mm_castps_si128(res)); }}",
+-                           vis,
+-                           vis,
+-                           vis,
+-                           codegen::vuVectorReadExpr(inst.rt),
+-                           (dest_mask & 0x1) ? -1 : 0,
+-                           (dest_mask & 0x2) ? -1 : 0,
+-                           (dest_mask & 0x4) ? -1 : 0,
+-                           (dest_mask & 0x8) ? -1 : 0);
++        const uint8_t vi = inst.rt & 0xFu;
++        const uint8_t vf = inst.rd;
++        const uint8_t destMask = inst.vectorInfo.vectorField;
++        std::string code = "{ ";
++        if (vi != 0u)
++            code += fmt::format("ctx->vi[{}] = static_cast<uint16_t>(ctx->vi[{}] - 1u); ", vi, vi);
++        {
++            const std::string index = vi == 0u ? "0u" : fmt::format("static_cast<uint16_t>(ctx->vi[{}])", vi);
++            const std::string diagnostic = fmt::format("Strict research: VU0 macro LSU unsupported VU1 register window opcode=0x{:08X} direction=write width=128 pc=", inst.raw);
++            code += fmt::format("uint32_t vu0Qword = {}; "
++                                "if ((vu0Qword & 0x400u) != 0u) throw ps2x::iop::research::UnimplementedService(std::string(\"{}\") + std::to_string(ctx->pc) + \" qword=\" + std::to_string(vu0Qword) + \" vu0_byte_address=\" + std::to_string(vu0Qword << 4)); "
++                                "uint32_t addr = PS2_VU0_DATA_BASE + ((vu0Qword & 0xFFu) << 4); ", index, diagnostic);
++            code += fmt::format("__m128i oldValue = READ128(addr); "
++                                "__m128 res = _mm_blendv_ps(_mm_castsi128_ps(oldValue), {}, {}); "
++                                "WRITE128(addr, _mm_castps_si128(res)); ",
++                                codegen::vuVectorReadExpr(vf),
++                                codegen::vuMaskExpr(destMask));
++        }
++        return code + "}";
+     }
+ 
+     std::string CodeGenerator::translateVU_VRGET(const Instruction &inst)
+--- a/ps2xRecomp/src/lib/vu_translator.cpp
++++ b/ps2xRecomp/src/lib/vu_translator.cpp
+@@ -41,7 +41,7 @@
+             // CFC2/CTC2 use the same 5-bit register field for VI0..VI15 and the VU special control registers.
+             if (rd < 16)
+             {
+-                return fmt::format("SET_GPR_U32(ctx, {}, static_cast<uint32_t>(ctx->vi[{}]));", rt, rd);
++                return fmt::format("SET_GPR_U32(ctx, {}, static_cast<uint32_t>({}));", rt, codegen::vuIntegerReadExpr(rd));
+             }
+ 
+             switch (rd)

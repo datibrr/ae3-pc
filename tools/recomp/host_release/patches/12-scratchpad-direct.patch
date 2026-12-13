@@ -1,0 +1,62 @@
+--- a/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
++++ b/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
+@@ -259,6 +259,23 @@
+ }
+ uint32_t researchVuStopFlags(const VU1State &state) noexcept
+ {return (state.ebit?1u:0u)|(state.stoppedByD?2u:0u)|(state.stoppedByT?4u:0u);}
++
++bool useDirectScratchpad(PS2Runtime *runtime, uint32_t address, uint32_t alignmentMask) noexcept
++{
++#if defined(PS2X_RESEARCH_PRIVATE_IO) && PS2X_RESEARCH_PRIVATE_IO
++    static const bool enabled = []()
++    {
++        const char *flag = std::getenv("PS2X_RESEARCH_SPR_DIRECT");
++        return flag && std::strcmp(flag, "1") == 0;
++    }();
++    static_assert(PS2_SCRATCHPAD_BASE % 16u == 0u && PS2_SCRATCHPAD_SIZE % 16u == 0u);
++    return enabled && (address & alignmentMask) == 0u && ps2IsScratchpadAddress(address) &&
++           !ps2xResearchVuBoundaryIsExecutor(runtime);
++#else
++    (void)runtime; (void)address; (void)alignmentMask;
++    return false;
++#endif
++}
+ }
+ 
+ namespace
+@@ -5217,6 +5234,12 @@
+ 
+ uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+ {
++    if (useDirectScratchpad(this, vaddr, 3u))
++    {
++        uint32_t value;
++        std::memcpy(&value, m_memory.getScratchpad() + ps2ScratchpadOffset(vaddr), sizeof(value));
++        return value;
++    }
+     try
+     {
+         const auto researchAccess=researchVuAccessCopy(this,m_eeScheduler.get(),m_memory,rdram,ctx);
+@@ -5259,6 +5282,9 @@
+ 
+ __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+ {
++    if (useDirectScratchpad(this, vaddr, 15u))
++        return _mm_loadu_si128(reinterpret_cast<const __m128i *>(
++            m_memory.getScratchpad() + ps2ScratchpadOffset(vaddr)));
+     try
+     {
+         const auto researchAccess=researchVuAccessCopy(this,m_eeScheduler.get(),m_memory,rdram,ctx);
+@@ -5376,6 +5402,12 @@
+     alignas(16) uint64_t _parts[2];
+     _mm_storeu_si128(reinterpret_cast<__m128i *>(_parts), value);
+     ps2TraceGuestWrite(rdram, vaddr, 16u, _parts[0], _parts[1], "WRITE128", ctx);
++    if (useDirectScratchpad(this, vaddr, 15u))
++    {
++        _mm_storeu_si128(reinterpret_cast<__m128i *>(
++            m_memory.getScratchpad() + ps2ScratchpadOffset(vaddr)), value);
++        return;
++    }
+     try
+     {
+         const auto researchAccess=researchVuAccessCopy(this,m_eeScheduler.get(),m_memory,rdram,ctx);

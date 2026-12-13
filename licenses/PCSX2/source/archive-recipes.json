@@ -1,0 +1,256 @@
+{
+  "schema": 1,
+  "archives_relative_to": "prebuilt/pcsx2-archives",
+  "archives": {
+    "pcsx2.tar.gz": {
+      "bytes": 12454662,
+      "sha256": "6ef6b5902c5d2fc44cd20a5a8d16b127f88a78d79acb183d20586a7b75243c26"
+    },
+    "fmt.tar.gz": {
+      "bytes": 826246,
+      "sha256": "de3061d275cb5c09c30dd809fcb425dce5bfd1dededcb272231263c95de05c61"
+    },
+    "wil.tar.gz": {
+      "bytes": 560665,
+      "sha256": "420df141408e81aa3e01a4373ec42734216c67c25f192164af5714a3496caec0"
+    },
+    "xz.tar.gz": {
+      "bytes": 623222,
+      "sha256": "de8538dd1bad82c36270e29cf828882ba66ac3680e8150ff5fa72ceea4b14f9e"
+    },
+    "zstd.tar.gz": {
+      "bytes": 1952167,
+      "sha256": "2a7b7e5d3f8c759894f0fea9917a590733600574d20cb53f3be827c7c62862e1"
+    },
+    "fast_float.tar.gz": {
+      "bytes": 76108,
+      "sha256": "8035a9ca28a8e3dfee332c7960af3c06ef0ab5169d5f31228b89c469e882bef7"
+    }
+  },
+  "gs_dll": {
+    "bytes": 2679296,
+    "sha256": "adb2b636b557143c151e171ffdb116200a71e2b8b3603bd1adf0694ca8dab7c1"
+  },
+  "microvu_dlls": {
+    "primary": {
+      "file": "primary/ae3_microvu.dll",
+      "bytes": 422400,
+      "sha256": "d98c24d543be74c949883fd21f16c0d8eed187e2c57cfc8d6ebc5d59cbb5138c",
+      "exports": [
+        [
+          1,
+          "ae3mv_abi_version"
+        ],
+        [
+          2,
+          "ae3mv_final_v1_version"
+        ],
+        [
+          3,
+          "ae3mv_initialize"
+        ],
+        [
+          4,
+          "ae3mv_run"
+        ],
+        [
+          5,
+          "ae3mv_run_final_v1"
+        ],
+        [
+          6,
+          "ae3mv_store_block"
+        ],
+        [
+          7,
+          "ae3mv_run_final_dirty_v1"
+        ],
+        [
+          8,
+          "ae3mv_arena_attach"
+        ],
+        [
+          9,
+          "ae3mv_arena_commit"
+        ],
+        [
+          10,
+          "ae3mv_arena_discard"
+        ],
+        [
+          11,
+          "ae3mv_arena_release"
+        ],
+        [
+          12,
+          "ae3mv_arena_state"
+        ]
+      ],
+      "abi": [
+        539368602,
+        539368152
+      ]
+    },
+    "secondary": {
+      "file": "secondary/ae3_microvu_exact_c20_madd.dll",
+      "bytes": 437248,
+      "sha256": "28bdf02926d9af2a4f965637141cf2a5acefdef8121670f6709ac975abbc3df1",
+      "exports": [
+        [
+          1,
+          "ae3mv_abi_version"
+        ],
+        [
+          2,
+          "ae3mv_final_v1_version"
+        ],
+        [
+          3,
+          "ae3mv_initialize"
+        ],
+        [
+          4,
+          "ae3mv_run"
+        ],
+        [
+          5,
+          "ae3mv_run_final_v1"
+        ],
+        [
+          6,
+          "ae3mv_store_block"
+        ],
+        [
+          7,
+          "ae3mv_run_final_dirty_v1"
+        ]
+      ],
+      "abi": [
+        539368602,
+        539368152
+      ]
+    }
+  },
+  "recipes": {
+    "gs": {
+      "overlay_files": 4,
+      "manifest_original": {
+        "path": "PCSX2/source/gs/manifest.json",
+        "bytes": 4623,
+        "sha256": "e4cf49b89fdb3e1de6a06dc9064464d50002a05da536a92504a7275143836052"
+      },
+      "manifest_staging": {
+        "path": "PCSX2/source/gs/manifest.json",
+        "bytes": 4623,
+        "sha256": "fcccc72b613c865118042cad57983446df1b364e9953106443307700307fde1d"
+      },
+      "modified_json_fields": [
+        "archives.pcsx2.tar.gz.sha256",
+        "archives.pcsx2.tar.gz.files"
+      ]
+    },
+    "microvu": {
+      "overlay_files": 59,
+      "manifest_original": {
+        "path": "PCSX2/source/microvu/manifest.json",
+        "bytes": 7625,
+        "sha256": "91523fed75485443987f008407b6680ed0098465b0c9fc7c09e29c366fd0c03f"
+      },
+      "manifest_staging": {
+        "path": "PCSX2/source/microvu/manifest.json",
+        "bytes": 7528,
+        "sha256": "a0a3f3f79d750c18141046b0e79168ce9a11fdd1546179472fdef195e57a032a"
+      },
+      "modified_json_fields": [
+        "archives.pcsx2.tar.gz.sha256",
+        "archives.pcsx2.tar.gz.files"
+      ],
+      "used_for": [
+        "secondary"
+      ],
+      "build_receipt": {
+        "bytes": 2002,
+        "sha256": "95a79b6844756fd4c71f780549cd9fa3ed21b7d8ee032b1a7548f7cc65cf3a8b"
+      }
+    },
+    "microvu_primary": {
+      "overlay_files": 59,
+      "manifest_original": {
+        "path": "PCSX2/source/microvu-primary/manifest.json",
+        "bytes": 7625,
+        "sha256": "3c4eb996f50929113a48b3f71eb8f37afc12e3d731c3990fc0cb3120af9526a0"
+      },
+      "manifest_staging": {
+        "path": "PCSX2/source/microvu-primary/manifest.json",
+        "bytes": 7625,
+        "sha256": "3c4eb996f50929113a48b3f71eb8f37afc12e3d731c3990fc0cb3120af9526a0"
+      },
+      "modified_json_fields": [],
+      "used_for": [
+        "primary"
+      ],
+      "build_receipt": {
+        "bytes": 2002,
+        "sha256": "511109c236b082e34b53535dc97a8f35bf958cd3b3730efc889940d9025598bb"
+      },
+      "built_from_filtered_archive": true
+    }
+  },
+  "pcsx2_source_variant": {
+    "schema": 1,
+    "original_sha256": "fcbab5c3a93267ee10dd0ab955d7daea93a9d1f84e2a508ea5aeeeaeb251bfd2",
+    "original_bytes": 12578067,
+    "filtered": {
+      "bytes": 12454662,
+      "sha256": "6ef6b5902c5d2fc44cd20a5a8d16b127f88a78d79acb183d20586a7b75243c26"
+    },
+    "files_count": 2518,
+    "removed_files": [
+      {
+        "path": "3rdparty/winpixeventruntime/CMakeLists.txt",
+        "bytes": 295,
+        "sha256": "82c3dbff24e19f819a8a2585f697795ab3865e9451b084fc15cc9fc9b94f720e"
+      },
+      {
+        "path": "3rdparty/winpixeventruntime/WinPixEventRuntime.props",
+        "bytes": 1833,
+        "sha256": "bfd916f11ae75c38034114f71524285faf3dbebc018e6d6d62a14e533c94ba26"
+      },
+      {
+        "path": "3rdparty/winpixeventruntime/bin/WinPixEventRuntime.dll",
+        "bytes": 57040,
+        "sha256": "bf87308d05a7c00b35071093831e404b4153a2cb61697522db82ed068204f5c1"
+      },
+      {
+        "path": "3rdparty/winpixeventruntime/include/WinPixEventRuntime/PIXEvents.h",
+        "bytes": 22461,
+        "sha256": "6fb803b3328e23b56c105205ed9b810eeed6eaf0fd359fac1e882a6553252f66"
+      },
+      {
+        "path": "3rdparty/winpixeventruntime/include/WinPixEventRuntime/PIXEventsCommon.h",
+        "bytes": 20982,
+        "sha256": "bef403f3c38a62b85ff8d9a8d2876cd1434d6cda92708260fffd9589f3821645"
+      },
+      {
+        "path": "3rdparty/winpixeventruntime/include/WinPixEventRuntime/pix3.h",
+        "bytes": 6515,
+        "sha256": "4926584058def9cc77f3b2d07fe75f35dffbba4e2b77d62ff44424beb8550785"
+      },
+      {
+        "path": "3rdparty/winpixeventruntime/include/WinPixEventRuntime/pix3_win.h",
+        "bytes": 13168,
+        "sha256": "146c3c268121f9a1edbb50596902ebb806eb14e51975858ac5f5810f832585df"
+      },
+      {
+        "path": "3rdparty/winpixeventruntime/lib/WinPixEventRuntime.lib",
+        "bytes": 6230,
+        "sha256": "a35d88f0f523bb7c30b1587be5a2eba12ce0844d584ed42b6f378a837c297920"
+      }
+    ],
+    "staged": {
+      "bytes": 12454662,
+      "sha256": "6ef6b5902c5d2fc44cd20a5a8d16b127f88a78d79acb183d20586a7b75243c26"
+    }
+  },
+  "rebuilt_from_filtered_archives": false
+}

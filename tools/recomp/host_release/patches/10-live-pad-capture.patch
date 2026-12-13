@@ -1,0 +1,156 @@
+--- a/ae3_objects/ps2_runtime/d08/ps2_sio2_host.h
++++ b/ae3_objects/ps2_runtime/d08/ps2_sio2_host.h
+@@ -128,8 +128,26 @@
+     {
+         std::lock_guard<std::mutex> lock(m_sampleMutex);
+         m_guestPadPlan = ae3::research::GuestPadPlan{};
+         m_guestPadSamples.clear();
++        m_recordLivePad = false;
++        m_livePadSamples.clear();
++        m_livePadTruncated = false;
++        const char *capture = std::getenv("PS2X_RESEARCH_PAD_CAPTURE_LIVE");
++        if (capture && std::strcmp(capture, "1") == 0)
++        {
++            try
++            {
++                if (!pal50 || hostRoot.empty() || !hostRoot.is_absolute())
++                    throw std::runtime_error("PAL50 and an absolute private hostRoot are required");
++                m_livePadSamples.reserve(kMaximumGuestPadSamples);
++                m_recordLivePad = true;
++            }
++            catch (const std::exception &error)
++            {
++                std::fprintf(stderr, "[research-pad-live] capture unavailable: %s\n", error.what());
++            }
++        }
+         m_firstMailboxTick = 0u;
+         const char *handoff = std::getenv("PS2X_RESEARCH_PAD_MAILBOX_AFTER_PLAN_TICK");
+         if (!flag || std::strcmp(flag, "1") != 0)
+         {
+@@ -177,42 +195,26 @@
+     // sampling input: preserve the ordered samples actually consumed by SIO2.
+     void exportResearchGuestPadSamples(const std::filesystem::path &hostRoot) const
+     {
+         std::lock_guard<std::mutex> lock(m_sampleMutex);
+-        if (!m_guestPadPlan.enabled())
+-            return;
+-        const auto path = hostRoot / "research_pad_samples.csv";
+-        std::error_code error;
+-        const auto status = std::filesystem::symlink_status(path, error);
+-        if ((error && error != std::errc::no_such_file_or_directory) ||
+-            (!error && status.type() != std::filesystem::file_type::not_found))
+-            throw std::runtime_error("Research pad sample export entry exists or is unreadable");
+-        std::ofstream output(path, std::ios::binary);
+-        if (!output)
+-            throw std::runtime_error("Cannot open research pad sample export");
+-        output << "ordinal,tick,port,connected,buttons_active_low,rx,ry,lx,ly";
+-        for (size_t index = 0; index < kPressureMasks.size(); ++index)
+-            output << ",pressure" << index;
+-        output << '\n';
+-        size_t ordinal = 0;
+-        for (const auto &record : m_guestPadSamples)
+-        {
+-            output << ordinal++ << ',' << record.tick << ',' << record.port << ','
+-                   << static_cast<unsigned>(record.sample.connected) << ','
+-                   << record.sample.buttons;
+-            for (auto axis : record.sample.axes)
+-                output << ',' << static_cast<unsigned>(axis);
+-            for (auto pressure : record.sample.pressures)
+-                output << ',' << static_cast<unsigned>(pressure);
+-            output << '\n';
+-        }
+-        output.flush();
+-        if (!output)
+-            throw std::runtime_error("Cannot finish research pad sample export");
+-        output.close();
+-        if (!output)
+-            throw std::runtime_error("Cannot close research pad sample export");
+-        std::fprintf(stderr, "[research-pad-plan] exported consumed_samples=%zu\n", m_guestPadSamples.size());
++        if (m_guestPadPlan.enabled())
++        {
++            writeResearchPadSamples(hostRoot / "research_pad_samples.csv", m_guestPadSamples);
++            std::fprintf(stderr, "[research-pad-plan] exported consumed_samples=%zu\n", m_guestPadSamples.size());
++        }
++        if (m_recordLivePad)
++        {
++            try
++            {
++                writeResearchPadSamples(hostRoot / "research_live_pad_samples.csv", m_livePadSamples);
++                std::fprintf(stderr, "[research-pad-live] exported consumed_samples=%zu truncated=%u\n",
++                             m_livePadSamples.size(), static_cast<unsigned>(m_livePadTruncated));
++            }
++            catch (const std::exception &error)
++            {
++                std::fprintf(stderr, "[research-pad-live] export failed: %s\n", error.what());
++            }
++        }
+     }
+ 
+     void publishHostInput(bool acceptLiveInput = true)
+     {
+@@ -324,8 +326,18 @@
+                     std::fprintf(stderr, "[research-pad-cross] sample tick=%llu phase=%s\n",
+                                  static_cast<unsigned long long>(tick), phaseName);
+             }
+         }
++        if (m_recordLivePad)
++        {
++            if (m_livePadSamples.size() < kMaximumGuestPadSamples)
++            {
++                const uint64_t tick = handoffPort ? handoffTick : m_guestVsyncTick.load(std::memory_order_acquire);
++                m_livePadSamples.push_back(GuestPadSample{tick, port, sample});
++            }
++            else
++                m_livePadTruncated = true;
++        }
+         return true;
+     }
+ 
+ private:
+@@ -355,8 +367,46 @@
+         uint64_t tick;
+         uint32_t port;
+         ps2x::iop::detail::IopSio2PadSample sample;
+     };
++    static void writeResearchPadSamples(const std::filesystem::path &path,
++                                        const std::vector<GuestPadSample> &samples)
++    {
++        std::error_code error;
++        const auto status = std::filesystem::symlink_status(path, error);
++        if ((error && error != std::errc::no_such_file_or_directory) ||
++            (!error && status.type() != std::filesystem::file_type::not_found))
++            throw std::runtime_error("Research pad sample export entry exists or is unreadable");
++        std::ofstream output(path, std::ios::binary);
++        if (!output)
++            throw std::runtime_error("Cannot open research pad sample export");
++        output << "ordinal,tick,port,connected,buttons_active_low,rx,ry,lx,ly";
++        for (size_t index = 0; index < kPressureMasks.size(); ++index)
++            output << ",pressure" << index;
++        output << '\n';
++        size_t ordinal = 0;
++        for (const auto &record : samples)
++        {
++            output << ordinal++ << ',' << record.tick << ',' << record.port << ','
++                   << static_cast<unsigned>(record.sample.connected) << ','
++                   << record.sample.buttons;
++            for (auto axis : record.sample.axes)
++                output << ',' << static_cast<unsigned>(axis);
++            for (auto pressure : record.sample.pressures)
++                output << ',' << static_cast<unsigned>(pressure);
++            output << '\n';
++        }
++        output.flush();
++        if (!output)
++            throw std::runtime_error("Cannot finish research pad sample export");
++        output.close();
++        if (!output)
++            throw std::runtime_error("Cannot close research pad sample export");
++    }
++
++    bool m_recordLivePad = false;
++    mutable bool m_livePadTruncated = false;
++    mutable std::vector<GuestPadSample> m_livePadSamples;
+     ae3::research::GuestPadPlan m_guestPadPlan;
+     uint64_t m_firstMailboxTick = 0u;
+     mutable std::vector<GuestPadSample> m_guestPadSamples;
+     mutable std::mutex m_sampleMutex;

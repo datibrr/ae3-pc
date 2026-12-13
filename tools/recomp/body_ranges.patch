@@ -1,0 +1,1263 @@
+--- a/ps2xRecomp/include/ps2recomp/types.h
++++ b/ps2xRecomp/include/ps2recomp/types.h
+@@ -86,6 +86,12 @@
+         uint32_t address = 0;
+     };
+ 
++    struct CodeRange
++    {
++        uint32_t begin;
++        uint32_t end;
++    };
++
+     // Function information
+     struct Function
+     {
+@@ -98,6 +104,23 @@
+         bool isRecompiled = false;
+         bool isStub = false;
+         bool isSkipped = false;
++        std::vector<CodeRange> codeRanges;
++
++        bool containsAddress(uint32_t address) const
++        {
++            if (codeRanges.empty())
++            {
++                return address >= start && address < end;
++            }
++            for (const CodeRange &range : codeRanges)
++            {
++                if (address >= range.begin && address < range.end)
++                {
++                    return true;
++                }
++            }
++            return false;
++        }
+     };
+ 
+     // Symbol information
+@@ -190,6 +213,7 @@
+         std::vector<std::string> entryPointHints;
+         std::unordered_map<uint32_t, uint32_t> mmioByInstructionAddress;
+         std::vector<JumpTable> jumpTables;
++        bool implicitNameStubs = true;
+     };
+ 
+ } // namespace ps2recomp
+--- a/ps2xRecomp/src/lib/config_manager.cpp
++++ b/ps2xRecomp/src/lib/config_manager.cpp
+@@ -64,6 +64,7 @@
+             config.patchSyscalls = toml::find_or<bool>(general, "patch_syscalls", config.patchSyscalls);
+             config.patchCop0 = toml::find_or<bool>(general, "patch_cop0", config.patchCop0);
+             config.patchCache = toml::find_or<bool>(general, "patch_cache", config.patchCache);
++            config.implicitNameStubs = toml::find_or<bool>(general, "implicit_name_stubs", config.implicitNameStubs);
+ 
+             if (general.contains("stubs") && general.at("stubs").is_array())
+             {
+@@ -295,6 +296,7 @@
+         general["patch_syscalls"] = config.patchSyscalls;
+         general["patch_cop0"] = config.patchCop0;
+         general["patch_cache"] = config.patchCache;
++        general["implicit_name_stubs"] = config.implicitNameStubs;
+         general["skip"] = config.skipFunctions;
+         general["stubs"] = config.stubImplementations;
+         general["entry_points"] = config.entryPointHints;
+--- a/ps2xRecomp/src/lib/control_flow_analyzer.cpp
++++ b/ps2xRecomp/src/lib/control_flow_analyzer.cpp
+@@ -29,6 +29,10 @@
+         instructionAddresses.reserve(instructions.size());
+         bool hasIndirectRegisterJump = false;
+         std::vector<const Instruction *> indirectJumps;
++        auto physicallyAdjacent = [&](size_t first, size_t second) -> bool
++        {
++            return static_cast<uint64_t>(instructions[first].address) + 4u == instructions[second].address;
++        };
+ 
+         auto isExecutableAddress = [&](uint32_t address) -> bool
+         {
+@@ -66,7 +70,7 @@
+                     continue;
+                 }
+ 
+-                if (address < candidateFn.start || address >= candidateFn.end)
++                if (!candidateFn.containsAddress(address))
+                 {
+                     continue;
+                 }
+@@ -103,7 +107,7 @@
+ 
+         auto queueResumeEntryTarget = [&](uint32_t resumeAddr)
+         {
+-            if (resumeAddr >= function.start && resumeAddr < function.end &&
++            if (function.containsAddress(resumeAddr) &&
+                 instructionAddresses.contains(resumeAddr))
+             {
+                 result.entryPoints.insert(resumeAddr);
+@@ -132,6 +136,10 @@
+                 indirectJumps.push_back(&inst);
+             }
+         }
++        if (!function.codeRanges.empty() && instructionAddresses.contains(function.start))
++        {
++            result.entryPoints.insert(function.start);
++        }
+ 
+         for (const auto &inst : instructions)
+         {
+@@ -150,7 +158,7 @@
+                 const uint32_t target = static_cast<uint32_t>(
+                     static_cast<int64_t>(inst.address + 4u) + static_cast<int64_t>(offsetBytes));
+ 
+-                if (target >= function.start && target < function.end &&
++                if (function.containsAddress(target) &&
+                     instructionAddresses.contains(target))
+                 {
+                     result.entryPoints.insert(target);
+@@ -164,7 +172,7 @@
+             else if (isStaticJump)
+             {
+                 uint32_t target = buildAbsoluteJumpTarget(inst.address, inst.target);
+-                if (target >= function.start && target < function.end &&
++                if (function.containsAddress(target) &&
+                     instructionAddresses.contains(target))
+                 {
+                     result.entryPoints.insert(target);
+@@ -212,6 +220,10 @@
+                     int jrIndex = std::distance(instructions.begin(), it);
+                     for (int i = jrIndex - 1; i >= 0 && i >= jrIndex - 20; --i)
+                     {
++                        if (!physicallyAdjacent(i, i + 1))
++                        {
++                            break;
++                        }
+                         const auto &inst = instructions[i];
+                         if ((inst.opcode == OPCODE_LW || inst.opcode == OPCODE_LWU) && inst.rt == jrReg)
+                         {
+@@ -229,6 +241,10 @@
+                         uint32_t indexReg = 0;
+                         for (int i = lwIndex - 1; i >= 0 && i >= lwIndex - 10; --i)
+                         {
++                            if (!physicallyAdjacent(i, i + 1))
++                            {
++                                break;
++                            }
+                             const auto &inst = instructions[i];
+                             if (inst.opcode == OPCODE_SPECIAL && inst.function == SPECIAL_ADDU && inst.rd == baseReg)
+                             {
+@@ -246,6 +262,10 @@
+                         {
+                             for (int i = adduIndex - 1; i >= 0 && i >= adduIndex - 20; --i)
+                             {
++                                if (!physicallyAdjacent(i, i + 1))
++                                {
++                                    break;
++                                }
+                                 const auto &inst = instructions[i];
+                                 if (inst.opcode == OPCODE_LUI)
+                                 {
+@@ -287,7 +307,7 @@
+                                 jrTargets.reserve(configuredTableIt->second.size());
+                                 for (uint32_t target : configuredTableIt->second)
+                                 {
+-                                    if (target >= function.start && target < function.end &&
++                                    if (function.containsAddress(target) &&
+                                         instructionAddresses.contains(target))
+                                     {
+                                         jrTargets.push_back(target);
+@@ -314,6 +334,10 @@
+                             uint32_t unshiftedIndexReg = 0;
+                             for (int i = adduIndex - 1; i >= 0 && i >= adduIndex - 10; --i)
+                             {
++                                if (!physicallyAdjacent(i, i + 1))
++                                {
++                                    break;
++                                }
+                                 const auto &inst = instructions[i];
+                                 if (inst.opcode == OPCODE_SPECIAL && inst.function == SPECIAL_SLL && (inst.rd == tableBaseReg || inst.rd == indexReg))
+                                 {
+@@ -327,6 +351,10 @@
+                             {
+                                 for (int i = adduIndex - 1; i >= 0 && i >= adduIndex - 30; --i)
+                                 {
++                                    if (!physicallyAdjacent(i, i + 1))
++                                    {
++                                        break;
++                                    }
+                                     const auto &inst = instructions[i];
+                                     if ((inst.opcode == OPCODE_SLTIU || inst.opcode == OPCODE_SLTI) && inst.rs == unshiftedIndexReg)
+                                     {
+@@ -360,7 +388,7 @@
+                                         {
+                                             uint32_t target = 0;
+                                             std::memcpy(&target, rodata->data + (addr - rodata->address), 4);
+-                                            if (target >= function.start && target < function.end && instructionAddresses.contains(target))
++                                            if (function.containsAddress(target) && instructionAddresses.contains(target))
+                                             {
+                                                 if (!uniqueTargets.contains(target))
+                                                 {
+@@ -414,7 +442,7 @@
+ 
+                 for (uint32_t addr : instructionAddresses)
+                 {
+-                    if (addr >= function.start && addr < function.end)
++                    if (function.containsAddress(addr))
+                     {
+                         result.entryPoints.insert(addr);
+                         // Keep labels and runtime registration for unresolved JR/JALR targets
+--- a/ps2xRecomp/src/lib/control_flow_emitter.cpp
++++ b/ps2xRecomp/src/lib/control_flow_emitter.cpp
+@@ -8,6 +8,7 @@
+ #include <algorithm>
+ #include <fmt/format.h>
+ #include <sstream>
++#include <stdexcept>
+ #include <utility>
+ 
+ namespace ps2recomp
+@@ -55,7 +56,7 @@
+ 
+     bool ControlFlowEmitter::isInternalTarget(uint32_t target) const
+     {
+-        return m_analysisResult.entryPoints.contains(target);
++        return m_function.containsAddress(target) && m_analysisResult.entryPoints.contains(target);
+     }
+ 
+     bool ControlFlowEmitter::isLikelyBranch() const
+@@ -91,6 +92,14 @@
+         }
+ 
+         std::vector<uint32_t> targets = jtIt->second;
++        std::erase_if(targets, [&](uint32_t target) { return !m_function.containsAddress(target); });
++        for (uint32_t target : targets)
++        {
++            if (!isInternalTarget(target))
++            {
++                throw std::runtime_error("Internal indirect target has no emitted label");
++            }
++        }
+         std::sort(targets.begin(), targets.end());
+         targets.erase(std::unique(targets.begin(), targets.end()), targets.end());
+         return targets;
+@@ -275,6 +284,7 @@
+                                   "JR",
+                                   indent,
+                                   true);
++        m_ss << indent << "return;\n";
+     }
+ 
+     bool ControlFlowEmitter::emitRelocationCallIfAvailable(StaticBranchKind kind, std::string_view indent)
+@@ -330,6 +340,10 @@
+         emitDelaySlot("    ");
+ 
+         const uint32_t target = buildAbsoluteJumpTarget(m_branchInst.address, m_branchInst.target);
++        if (m_function.containsAddress(target) && !isInternalTarget(target))
++        {
++            throw std::runtime_error("Internal static jump target has no emitted label");
++        }
+         if (isInternalTarget(target))
+         {
+             emitInternalTarget(target, branchPc(), "    ");
+@@ -349,6 +363,10 @@
+         }
+ 
+         emitExternalJumpDispatch(target, kind, "    ");
++        if (kind == StaticBranchKind::Jump)
++        {
++            m_ss << "    return;\n";
++        }
+     }
+ 
+     void ControlFlowEmitter::emitRegisterJump(RegisterBranchKind kind)
+@@ -461,6 +479,10 @@
+     void ControlFlowEmitter::emitConditionalBranch()
+     {
+         const uint32_t target = conditionalBranchTarget();
++        if (m_function.containsAddress(target) && !isInternalTarget(target))
++        {
++            throw std::runtime_error("Internal conditional branch target has no emitted label");
++        }
+         const bool likely = isLikelyBranch();
+         const std::string branchTakenVar = fmt::format("branch_taken_0x{:x}", m_branchInst.address);
+         std::string unconditionalLinkCode;
+@@ -552,8 +574,13 @@
+ 
+     std::string ControlFlowEmitter::emit()
+     {
+-        (void)m_function;
+-        emitResumeFromDelaySlotEntry();
++        if (!m_function.containsAddress(branchPc()) || !m_function.containsAddress(delayPc()) ||
++            m_delaySlot.address != delayPc() || m_delaySlot.hasDelaySlot)
++        {
++            throw std::runtime_error("Branch requires its actual non-branch delay slot inside the function code ranges");
++        }
++        // Independent delay-slot entry labels are ordinary out-of-line blocks
++        // in FunctionEmitter. This path always executes the actual branch.
+         m_ss << fmt::format("    ctx->pc = 0x{:X}u;\n", branchPc());
+ 
+         if (m_branchInst.opcode == OPCODE_J || m_branchInst.opcode == OPCODE_JAL)
+@@ -574,7 +601,6 @@
+             emitFallbackInstruction();
+         }
+ 
+-        emitFallthroughLabelIfNeeded();
+         emitFinalFallthrough();
+         return m_ss.str();
+     }
+--- a/ps2xRecomp/src/lib/elf_parser.cpp
++++ b/ps2xRecomp/src/lib/elf_parser.cpp
+@@ -23,6 +23,7 @@
+ #include <sstream>
+ #include <algorithm>
+ #include <cstring>
++#include <limits>
+ 
+ namespace
+ {
+@@ -1716,12 +1717,22 @@
+         std::unordered_map<uint32_t, size_t> indexByStart;
+         indexByStart.reserve(functions.capacity());
+ 
++        std::unordered_set<uint32_t> explicitRangeStarts;
++        for (const Function &extra : m_extraFunctions)
++        {
++            if (!extra.codeRanges.empty())
++            {
++                explicitRangeStarts.insert(extra.start);
++            }
++        }
++
+         // Symbol table sizes are authoritative wwhen exist
+         std::unordered_map<uint32_t, uint32_t> authoritativeEndByStart;
+         authoritativeEndByStart.reserve(m_symbols.size());
+         for (const auto &symbol : m_symbols)
+         {
+-            if (!symbol.isFunction || symbol.isImported || symbol.size == 0)
++            if (!symbol.isFunction || symbol.isImported || symbol.size == 0 ||
++                explicitRangeStarts.contains(symbol.address))
+             {
+                 continue;
+             }
+@@ -1759,7 +1770,9 @@
+         // Named debug/map functions with explicit bounds are authoritative too.
+         for (const auto &extra : m_extraFunctions)
+         {
+-            if (extra.start == 0 || extra.end <= extra.start || extra.name.empty() || IsAutoGeneratedName(extra.name))
++            if (!extra.codeRanges.empty() || explicitRangeStarts.contains(extra.start) ||
++                extra.start == 0 || extra.end <= extra.start ||
++                extra.name.empty() || IsAutoGeneratedName(extra.name))
+             {
+                 continue;
+             }
+@@ -1832,7 +1845,8 @@
+             const bool hasOwnAuthoritativeRange = authoritativeEndByStart.contains(newFunction.start);
+             const bool hasAutoName = newFunction.name.empty() || IsAutoGeneratedName(newFunction.name);
+ 
+-            if (insideAuthoritativeRange && (!hasOwnAuthoritativeRange || hasAutoName))
++            if (newFunction.codeRanges.empty() && insideAuthoritativeRange &&
++                (!hasOwnAuthoritativeRange || hasAutoName))
+             {
+                 return;
+             }
+@@ -1845,7 +1859,7 @@
+ 
+                 Function &insertedFunction = functions.back();
+                 auto authoritativeIt = authoritativeEndByStart.find(insertedFunction.start);
+-                if (authoritativeIt != authoritativeEndByStart.end())
++                if (insertedFunction.codeRanges.empty() && authoritativeIt != authoritativeEndByStart.end())
+                 {
+                     insertedFunction.end = ClampFunctionEndToSection(
+                         FindFunctionSectionByAddress(m_sections, insertedFunction.start),
+@@ -1865,8 +1879,17 @@
+                 }
+             }
+ 
++            if (!newFunction.codeRanges.empty())
++            {
++                existing.codeRanges = newFunction.codeRanges;
++                existing.end = newFunction.end;
++            }
+             auto authoritativeIt = authoritativeEndByStart.find(existing.start);
+-            if (authoritativeIt != authoritativeEndByStart.end())
++            if (!existing.codeRanges.empty())
++            {
++                existing.end = existing.codeRanges.back().end;
++            }
++            else if (authoritativeIt != authoritativeEndByStart.end())
+             {
+                 existing.end = ClampFunctionEndToSection(
+                     FindFunctionSectionByAddress(m_sections, existing.start),
+@@ -1925,6 +1948,12 @@
+         for (size_t index = 0; index < functions.size(); ++index)
+         {
+             Function &func = functions[index];
++
++            if (!func.codeRanges.empty())
++            {
++                func.end = func.codeRanges.back().end;
++                continue;
++            }
+ 
+             auto authoritativeIt = authoritativeEndByStart.find(func.start);
+             if (authoritativeIt != authoritativeEndByStart.end())
+@@ -2138,14 +2167,123 @@
+             return false;
+         }
+ 
++        auto splitFields = [](const std::string &text, char delimiter)
++        {
++            std::vector<std::string> fields;
++            size_t begin = 0;
++            for (;;)
++            {
++                const size_t separator = text.find(delimiter, begin);
++                fields.push_back(text.substr(begin, separator == std::string::npos ? separator : separator - begin));
++                if (separator == std::string::npos)
++                    break;
++                begin = separator + 1;
++            }
++            return fields;
++        };
++        auto rangeError = [&](size_t lineNumber, const std::string &message)
++        {
++            const std::string diagnostic = mapPath + ":" + std::to_string(lineNumber) + ": " + message;
++            if (m_reporter)
++                m_reporter->error("ghidra-map", diagnostic);
++            return std::runtime_error(diagnostic);
++        };
++        auto parseUnsigned = [](const std::string &text, uint64_t maximum) -> uint64_t
++        {
++            if (text.empty() || text.front() == '-' || text.front() == '+' ||
++                text.find_first_of(" \t\r\n") != std::string::npos)
++                throw std::invalid_argument("Invalid unsigned numeric field: '" + text + "'");
++            size_t consumed = 0;
++            const uint64_t value = std::stoull(text, &consumed, 0);
++            if (consumed != text.size() || value > maximum)
++                throw std::invalid_argument("Out-of-range or malformed numeric field: '" + text + "'");
++            return value;
++        };
++        if (!line.empty() && line.back() == '\r')
++            line.pop_back();
++        if (line.rfind("\xEF\xBB\xBF", 0) == 0)
++            line.erase(0, 3);
++        const auto header = splitFields(line, ',');
++        const bool explicitRanges = header.size() > 4;
++        if (explicitRanges && header != std::vector<std::string>{"Name", "Start", "End", "Size", "BodyRanges"})
++            throw rangeError(1, "Expected Name,Start,End,Size,BodyRanges header");
++
+         int count = 0;
+         int skippedNonExecutable = 0;
+         int skippedInvalidRange = 0;
+         std::unordered_set<uint32_t> mapStarts;
++        std::vector<Function> mapFunctions;
++        size_t lineNumber = 1;
+         while (std::getline(file, line))
+         {
++            ++lineNumber;
++            if (!line.empty() && line.back() == '\r')
++                line.pop_back();
+             if (line.empty())
+                 continue;
++
++            if (explicitRanges)
++            {
++                try
++                {
++                    const auto fields = splitFields(line, ',');
++                    if (fields.size() != 5 || fields[0].empty())
++                        throw std::invalid_argument("Expected five fields and a nonempty function name");
++                    Function func{};
++                    func.name = fields[0];
++                    func.start = static_cast<uint32_t>(parseUnsigned(fields[1], UINT32_MAX));
++                    func.end = static_cast<uint32_t>(parseUnsigned(fields[2], UINT32_MAX));
++                    const uint64_t expectedBytes = parseUnsigned(fields[3], std::numeric_limits<uint64_t>::max());
++                    if (func.start == 0 || (func.start & 3u) != 0)
++                        throw std::invalid_argument("Callable entry must be nonzero and four-byte aligned");
++                    uint64_t rangeBytes = 0;
++                    size_t entryRangeCount = 0;
++                    for (const std::string &text : splitFields(fields[4], ';'))
++                    {
++                        const auto bounds = splitFields(text, ':');
++                        if (bounds.size() != 2)
++                            throw std::invalid_argument("BodyRanges requires BEGIN:END pairs");
++                        CodeRange range{
++                            static_cast<uint32_t>(parseUnsigned(bounds[0], UINT32_MAX)),
++                            static_cast<uint32_t>(parseUnsigned(bounds[1], UINT32_MAX))};
++                        if (range.begin >= range.end || (range.begin & 3u) != 0 || (range.end & 3u) != 0)
++                            throw std::invalid_argument("Body range must be nonempty and four-byte aligned");
++                        if (!func.codeRanges.empty() && range.begin < func.codeRanges.back().end)
++                            throw std::invalid_argument("Body ranges must be sorted and nonoverlapping");
++                        uint64_t cursor = range.begin;
++                        while (cursor < range.end)
++                        {
++                            const Section *section = FindCodeSectionByAddress(m_sections, static_cast<uint32_t>(cursor));
++                            if (!section)
++                                throw std::invalid_argument("Body range is outside executable sections");
++                            const uint64_t sectionEnd = static_cast<uint64_t>(section->address) + section->size;
++                            if (sectionEnd <= cursor)
++                                throw std::invalid_argument("Executable section does not cover body range");
++                            cursor = std::min<uint64_t>(range.end, sectionEnd);
++                        }
++                        if (func.start >= range.begin && func.start < range.end)
++                            ++entryRangeCount;
++                        rangeBytes += static_cast<uint64_t>(range.end) - range.begin;
++                        func.codeRanges.push_back(range);
++                    }
++                    if (entryRangeCount != 1)
++                        throw std::invalid_argument("Exactly one body range must contain the callable entry");
++                    if (rangeBytes != expectedBytes)
++                        throw std::invalid_argument("Body range byte sum does not match Size");
++                    if (func.codeRanges.back().end != func.end)
++                        throw std::invalid_argument("End must equal the maximum exclusive body range end");
++                    mapStarts.insert(func.start);
++                    mapFunctions.push_back(std::move(func));
++                    ++count;
++                }
++                catch (const std::exception &error)
++                {
++                    throw rangeError(lineNumber, error.what());
++                }
++                continue;
++            }
++            if (std::count(line.begin(), line.end(), ',') > 3)
++                throw rangeError(lineNumber, "Additional columns require the BodyRanges header");
+ 
+             std::stringstream ss(line);
+             std::string name, startStr, endStr, sizeStr;
+@@ -2185,7 +2323,7 @@
+                 func.isStub = false;
+                 func.isSkipped = false;
+ 
+-                m_extraFunctions.push_back(std::move(func));
++                mapFunctions.push_back(std::move(func));
+                 mapStarts.insert(start);
+                 count++;
+             }
+@@ -2195,13 +2333,60 @@
+             }
+         }
+ 
++        if (explicitRanges && (file.bad() || mapFunctions.empty()))
++            throw rangeError(lineNumber, "Explicit body-range map is unreadable or has no function records");
++
+         if (count > 0)
+         {
++            std::unordered_map<uint32_t, const Function *> retainedByStart;
++            size_t duplicateStarts = 0;
++            size_t explicitPreferences = 0;
++            auto inspectDuplicate = [&](const Function &function)
++            {
++                auto inserted = retainedByStart.emplace(function.start, &function);
++                if (inserted.second)
++                    return;
++                ++duplicateStarts;
++                const Function &previous = *inserted.first->second;
++                if (!previous.codeRanges.empty() && !function.codeRanges.empty())
++                {
++                    const bool sameRanges = previous.end == function.end &&
++                        previous.codeRanges.size() == function.codeRanges.size() &&
++                        std::equal(previous.codeRanges.begin(), previous.codeRanges.end(), function.codeRanges.begin(),
++                                   [](const CodeRange &a, const CodeRange &b)
++                                   { return a.begin == b.begin && a.end == b.end; });
++                    if (!sameRanges)
++                    {
++                        std::ostringstream message;
++                        message << "Conflicting explicit BodyRanges for callable entry 0x" << std::hex << function.start;
++                        throw rangeError(lineNumber, message.str());
++                    }
++                }
++                else if (previous.codeRanges.empty() != function.codeRanges.empty())
++                {
++                    ++explicitPreferences;
++                    if (!function.codeRanges.empty())
++                        inserted.first->second = &function;
++                }
++            };
++            for (const Function &function : m_extraFunctions)
++                inspectDuplicate(function);
++            for (const Function &function : mapFunctions)
++                inspectDuplicate(function);
++            for (Function &function : mapFunctions)
++                m_extraFunctions.push_back(std::move(function));
++
+             m_hasLoadedGhidraMap = true;
+             m_ghidraMapStarts = mapStarts;
+             if (m_reporter)
+             {
+                 m_reporter->info("ghidra-map", "Loaded " + std::to_string(count) + " functions from Ghidra map");
++                if (duplicateStarts > 0)
++                {
++                    m_reporter->warning("ghidra-map", "Merged " + std::to_string(duplicateStarts) +
++                        " duplicate callable starts; explicit ranges take precedence over legacy entries in " +
++                        std::to_string(explicitPreferences) + " case(s)");
++                }
+             }
+             if (skippedNonExecutable > 0)
+             {
+@@ -2222,7 +2407,8 @@
+                 std::remove_if(m_extraFunctions.begin(), m_extraFunctions.end(),
+                                [&](const Function &func)
+                                {
+-                                   return IsAutoGeneratedName(func.name) && !mapStarts.contains(func.start);
++                                   return func.codeRanges.empty() && IsAutoGeneratedName(func.name) &&
++                                          !mapStarts.contains(func.start);
+                                }),
+                 m_extraFunctions.end());
+ 
+@@ -2232,6 +2418,11 @@
+                           if (a.start != b.start)
+                           {
+                               return a.start < b.start;
++                          }
++
++                          if (a.codeRanges.empty() != b.codeRanges.empty())
++                          {
++                              return !a.codeRanges.empty();
+                           }
+ 
+                           const bool aAuto = IsAutoGeneratedName(a.name);
+--- a/ps2xRecomp/src/lib/function_emitter.cpp
++++ b/ps2xRecomp/src/lib/function_emitter.cpp
+@@ -13,19 +13,6 @@
+ 
+ namespace ps2recomp
+ {
+-    namespace
+-    {
+-        Instruction makeSyntheticDelaySlot(uint32_t address)
+-        {
+-            Instruction inst{};
+-            inst.address = address;
+-            inst.raw = 0;
+-            inst.opcode = OPCODE_SPECIAL;
+-            inst.function = SPECIAL_SLL;
+-            return inst;
+-        }
+-    }
+-
+     FunctionEmitter::FunctionEmitter(CodeGenerator &codeGenerator)
+         : m_codeGenerator(codeGenerator)
+     {
+@@ -39,6 +26,22 @@
+         CodeGenerator &cg = m_codeGenerator;
+         std::stringstream ss;
+         cg.m_currentFunctionName = function.name;
++
++        std::unordered_set<uint32_t> instructionAddresses;
++        for (size_t i = 0; i < instructions.size(); ++i)
++        {
++            const uint32_t address = instructions[i].address;
++            if ((address & 3u) != 0 || !function.containsAddress(address) ||
++                (i > 0 && instructions[i - 1].address >= address))
++            {
++                throw std::runtime_error("Function instructions must be sorted, unique and inside its code ranges: " + function.name);
++            }
++            instructionAddresses.insert(address);
++        }
++        if (!instructionAddresses.contains(function.start))
++        {
++            throw std::runtime_error("Callable entry has no decoded instruction: " + function.name);
++        }
+ 
+         if (useHeaders)
+         {
+@@ -55,6 +58,14 @@
+         }
+ 
+         CodeGenerator::AnalysisResult analysisResult = cg.collectInternalBranchTargets(function, instructions);
++        analysisResult.entryPoints.insert(function.start);
++        for (size_t i = 0; i < instructions.size(); ++i)
++        {
++            if (i == 0 || instructions[i - 1].address + 4u != instructions[i].address)
++            {
++                analysisResult.entryPoints.insert(instructions[i].address);
++            }
++        }
+         std::vector<uint32_t> resumeTargets(analysisResult.resumeEntryPoints.begin(),
+                                             analysisResult.resumeEntryPoints.end());
+         auto resumeIt = cg.m_resumeEntryTargetsByOwner.find(function.start);
+@@ -67,6 +78,26 @@
+         for (uint32_t target : resumeTargets)
+         {
+             analysisResult.entryPoints.insert(target);
++        }
++        for (size_t i = 0; i + 1 < instructions.size(); ++i)
++        {
++            const Instruction &inst = instructions[i];
++            if (inst.hasDelaySlot && instructions[i + 1].address == inst.address + 4u &&
++                analysisResult.entryPoints.contains(instructions[i + 1].address) &&
++                function.containsAddress(inst.address + 8u))
++            {
++                analysisResult.entryPoints.insert(inst.address + 8u);
++            }
++        }
++        for (uint32_t target : analysisResult.entryPoints)
++        {
++            if (!function.containsAddress(target) || !instructionAddresses.contains(target))
++            {
++                std::ostringstream error;
++                error << "Label/resume target 0x" << std::hex << target
++                      << " has no instruction in the code ranges of " << function.name;
++                throw std::runtime_error(error.str());
++            }
+         }
+ 
+         const std::unordered_set<uint32_t> &internalTargets = analysisResult.entryPoints;
+@@ -101,19 +132,48 @@
+         }
+         ss << "    ctx->pc = 0x" << std::hex << function.start << "u;\n"
+            << std::dec;
++        ss << "    goto label_" << std::hex << function.start << ";\n" << std::dec;
+         ss << "\n";
+ 
+-        bool lastInstructionWasControlFlow = false;
++        std::vector<const Instruction *> independentDelaySlots;
++        bool blockOpen = false;
++        auto emitLabel = [&](uint32_t address)
++        {
++            if (blockOpen)
++            {
++                ss << "    }\n";
++            }
++            ss << "label_" << std::hex << address << std::dec << ":\n    {\n";
++            blockOpen = true;
++        };
++        auto emitSuccessorTransfer = [&](uint32_t successor, uint32_t sourcePc)
++        {
++            if (function.containsAddress(successor))
++            {
++                if (!internalTargets.contains(successor))
++                {
++                    throw std::runtime_error("Sequential successor inside the function code ranges has no emitted label");
++                }
++                ss << "    ctx->pc = 0x" << std::hex << successor << "u;\n";
++                ss << "    goto label_" << successor << ";\n" << std::dec;
++            }
++            else
++            {
++                ss << "    (void)runtime->dispatchGuestBranch(rdram, ctx, 0x" << std::hex << successor
++                   << "u, 0x" << sourcePc
++                   << "u, 0u, PS2Runtime::GuestBranchKind::DirectJump, \"code-range fallthrough\");\n"
++                   << "    return;\n" << std::dec;
++            }
++        };
+ 
+         for (size_t i = 0; i < instructions.size(); ++i)
+         {
+             const Instruction &inst = instructions[i];
+-            lastInstructionWasControlFlow = inst.hasDelaySlot;
+ 
+             if (internalTargets.contains(inst.address))
+             {
+                 constantRegisters.clear();
+-                ss << "label_" << std::hex << inst.address << std::dec << ":\n";
++                emitLabel(inst.address);
+             }
+ 
+             if (cg.m_emitInstructionComments)
+@@ -129,27 +189,22 @@
+ 
+             try
+             {
++                const uint32_t successor = inst.address + (inst.hasDelaySlot ? 8u : 4u);
+                 if (inst.hasDelaySlot)
+                 {
+                     const bool hasDecodedDelaySlot =
+                         i + 1 < instructions.size() &&
+                         instructions[i + 1].address == inst.address + 4u;
+ 
+-                    Instruction syntheticDelaySlot{};
+-                    const Instruction *delaySlot = nullptr;
+-                    if (hasDecodedDelaySlot)
+-                    {
+-                        delaySlot = &instructions[i + 1];
+-                    }
+-                    else
+-                    {
+-                        syntheticDelaySlot = makeSyntheticDelaySlot(inst.address + 4u);
+-                        delaySlot = &syntheticDelaySlot;
+-                    }
+-
+-                    if (hasDecodedDelaySlot && internalTargets.contains(delaySlot->address))
+-                    {
+-                        ss << "label_" << std::hex << delaySlot->address << std::dec << ":\n";
++                    if (!hasDecodedDelaySlot)
++                    {
++                        throw std::runtime_error("Missing decoded delay slot in function code ranges");
++                    }
++                    const Instruction *delaySlot = &instructions[i + 1];
++
++                    if (internalTargets.contains(delaySlot->address))
++                    {
++                        independentDelaySlots.push_back(delaySlot);
+                     }
+ 
+                     if (gifDmaKickPlan.valid &&
+@@ -181,6 +236,20 @@
+                     if (!gifDmaKickPlan.valid)
+                     {
+                         gifDmaKickPlan = tryBuildGifDmaKickPlan(instructions, i, constantRegisters, internalTargets);
++                        // The upstream matcher scans vector indices. Do not let a
++                        // peephole borrow constants or captures across another block.
++                        if (gifDmaKickPlan.valid)
++                        {
++                            for (size_t j = i + 1; j <= gifDmaKickPlan.endIndex; ++j)
++                            {
++                                if (instructions[j - 1].address + 4u != instructions[j].address ||
++                                    internalTargets.contains(instructions[j].address))
++                                {
++                                    gifDmaKickPlan = {};
++                                    break;
++                                }
++                            }
++                        }
+                     }
+ 
+                     if (gifDmaKickPlan.suppresses(i))
+@@ -197,20 +266,26 @@
+                         }
+ 
+                         updateConstantRegisters(inst, constantRegisters);
+-                        continue;
+-                    }
+-
+-                    ss << "    ctx->pc = 0x" << std::hex << inst.address << "u;\n"
+-                       << std::dec;
+-                    const MemoryAccessHint memoryHint = resolveMemoryAccessHint(inst, constantRegisters);
+-                    ss << "    " << cg.translateInstruction(inst, memoryHint);
+-                    if (inst.isMmio)
+-                    {
+-                        ss << " // MMIO: 0x" << std::hex << inst.mmioAddress << std::dec;
+-                    }
+-                    ss << "\n";
+-
+-                    updateConstantRegisters(inst, constantRegisters);
++                    }
++                    else
++                    {
++                        ss << "    ctx->pc = 0x" << std::hex << inst.address << "u;\n"
++                           << std::dec;
++                        const MemoryAccessHint memoryHint = resolveMemoryAccessHint(inst, constantRegisters);
++                        ss << "    " << cg.translateInstruction(inst, memoryHint);
++                        if (inst.isMmio)
++                        {
++                            ss << " // MMIO: 0x" << std::hex << inst.mmioAddress << std::dec;
++                        }
++                        ss << "\n";
++
++                        updateConstantRegisters(inst, constantRegisters);
++                    }
++                }
++
++                if (i + 1 == instructions.size() || instructions[i + 1].address != successor)
++                {
++                    emitSuccessorTransfer(successor, inst.address);
+                 }
+             }
+             catch (const std::exception &e)
+@@ -226,13 +301,20 @@
+             }
+         }
+ 
+-        // Fallthrough with no terminating branch: publish the next PC so the EE dispatcher does not re-enter this function.
+-        if (!instructions.empty() && !lastInstructionWasControlFlow)
+-        {
+-            ss << "    ctx->pc = 0x" << std::hex << function.end << "u;\n"
+-               << std::dec;
+-        }
+-
++        // Direct slot entries execute an ordinary instruction, never the
++        // preceding branch or its inline delay-slot bookkeeping.
++        for (const Instruction *slot : independentDelaySlots)
++        {
++            emitLabel(slot->address);
++            ss << "    ctx->pc = 0x" << std::hex << slot->address << "u;\n" << std::dec;
++            ss << "    " << cg.translateInstruction(*slot) << "\n";
++            emitSuccessorTransfer(slot->address + 4u, slot->address);
++        }
++
++        if (blockOpen)
++        {
++            ss << "    }\n";
++        }
+         ss << "}\n";
+         return ss.str();
+     }
+--- a/ps2xRecomp/src/lib/ps2_recompiler.cpp
++++ b/ps2xRecomp/src/lib/ps2_recompiler.cpp
+@@ -296,6 +296,9 @@
+             {
+                 existingStarts.insert(function.start);
+             }
++            const bool hasExplicitRanges = std::any_of(functions.begin(), functions.end(),
++                                                       [](const Function &function)
++                                                       { return !function.codeRanges.empty(); });
+ 
+             auto isExecutableAddress = [&](uint32_t address) -> bool
+             {
+@@ -338,7 +341,7 @@
+                 const Function *best = nullptr;
+                 for (const auto &function : functions)
+                 {
+-                    if (address < function.start || address >= function.end)
++                    if (!function.containsAddress(address))
+                     {
+                         continue;
+                     }
+@@ -511,6 +514,21 @@
+                         }
+ 
+                         const auto &containingInstructions = containingDecodedIt->second;
++                        auto ownerIt = std::find_if(functions.begin(), functions.end(),
++                                                    [&](const Function &function)
++                                                    { return function.start == *pending.containingStart; });
++                        if (ownerIt != functions.end() && !ownerIt->codeRanges.empty())
++                        {
++                            // An alias may branch to any fragment of its known owner,
++                            // including code before either callable entry. Keep the
++                            // exact body instead of slicing a hull at a neighbor start.
++                            entryFunction.codeRanges = ownerIt->codeRanges;
++                            entryFunction.end = ownerIt->end;
++                            decodedFunctions[target] = containingInstructions;
++                            newEntries.push_back(entryFunction);
++                            successfulStarts.insert(target);
++                            continue;
++                        }
+                         auto sliceIt = std::find_if(containingInstructions.begin(), containingInstructions.end(),
+                                                     [&](const Instruction &candidate)
+                                                     { return candidate.address == target; });
+@@ -556,6 +574,13 @@
+                     }
+                     else
+                     {
++                        if (hasExplicitRanges)
++                        {
++                            std::ostringstream msg;
++                            msg << "No explicit function body owns additional entry 0x" << std::hex << target
++                                << "; provide its exact metadata instead of a section-end hull";
++                            throw std::runtime_error(msg.str());
++                        }
+                         const auto sectionEndOpt = executableSectionEnd(target);
+                         if (!sectionEndOpt.has_value())
+                         {
+@@ -632,7 +657,7 @@
+                         continue;
+                     }
+ 
+-                    if (address < function.start || address >= function.end)
++                    if (!function.containsAddress(address))
+                     {
+                         continue;
+                     }
+@@ -674,7 +699,26 @@
+                     continue;
+                 }
+ 
++                // Explicit bodies are source metadata, not heuristic tail slices.
++                if (!function.codeRanges.empty())
++                {
++                    continue;
++                }
++
+                 const Function *containingFunction = findContainingFunction(function.start);
++                if (containingFunction && !containingFunction->codeRanges.empty())
++                {
++                    auto decodedIt = decodedFunctions.find(containingFunction->start);
++                    if (decodedIt == decodedFunctions.end())
++                    {
++                        throw std::runtime_error("Explicit alias owner has no decoded body");
++                    }
++                    function.codeRanges = containingFunction->codeRanges;
++                    function.end = containingFunction->end;
++                    decodedFunctions[function.start] = decodedIt->second;
++                    ++reslicedCount;
++                    continue;
++                }
+                 uint32_t sliceEndAddress = containingFunction ? containingFunction->end : function.end;
+                 auto nextIt = std::upper_bound(boundaryStarts.begin(), boundaryStarts.end(), function.start);
+                 if (nextIt != boundaryStarts.end() && *nextIt < sliceEndAddress)
+@@ -784,7 +828,7 @@
+                 for (const auto &function : functions)
+                 {
+                     if (!function.isRecompiled || function.isStub || function.isSkipped ||
+-                        entryAddress <= function.start || entryAddress >= function.end)
++                        entryAddress == function.start || !function.containsAddress(entryAddress))
+                     {
+                         continue;
+                     }
+@@ -1005,6 +1049,13 @@
+             for (const auto &reloc : m_relocations)
+             {
+                 if (reloc.symbolName.empty())
++                {
++                    continue;
++                }
++                // Relocation-symbol calls can otherwise bypass the guest function
++                // even when it was not marked as a stub. Explicit address bindings
++                // still apply through the normal guest address dispatch.
++                if (!m_config.implicitNameStubs && !m_stubFunctions.contains(reloc.symbolName))
+                 {
+                     continue;
+                 }
+@@ -1974,7 +2025,7 @@
+                     continue;
+                 }
+ 
+-                if (address < function.start || address >= function.end)
++                if (!function.containsAddress(address))
+                 {
+                     continue;
+                 }
+@@ -2011,7 +2062,17 @@
+             if (function.isRecompiled && !function.isStub && !function.isSkipped &&
+                 !isEntryFunctionName(function.name) && function.end > function.start)
+             {
+-                ownerRanges.emplace_back(function.start, function.end);
++                if (function.codeRanges.empty())
++                {
++                    ownerRanges.emplace_back(function.start, function.end);
++                }
++                else
++                {
++                    for (const auto &range : function.codeRanges)
++                    {
++                        ownerRanges.emplace_back(range.begin, range.end);
++                    }
++                }
+             }
+         }
+         std::sort(ownerRanges.begin(), ownerRanges.end());
+@@ -2116,81 +2177,134 @@
+     {
+         std::vector<Instruction> instructions;
+         bool truncated = false;
+-
+-        uint32_t start = function.start;
+-        uint32_t end = function.end;
+-
+-        for (uint32_t address = start; address < end; address += 4)
+-        {
+-            try
+-            {
+-                if (!m_elfParser->isValidAddress(address))
+-                {
++        const bool explicitRanges = !function.codeRanges.empty();
++        std::vector<CodeRange> ranges = function.codeRanges;
++        m_decodedFunctions.erase(function.start);
++        if (explicitRanges)
++        {
++            std::sort(ranges.begin(), ranges.end(), [](const CodeRange &a, const CodeRange &b)
++                      { return a.begin < b.begin; });
++            uint32_t previousEnd = 0;
++            bool firstRange = true;
++            for (const auto &range : ranges)
++            {
++                if (range.begin % 4u != 0 || range.end % 4u != 0 || range.end <= range.begin ||
++                    (!firstRange && range.begin < previousEnd))
++                {
++                    throw std::runtime_error("Invalid or overlapping explicit code ranges for " + function.name);
++                }
++                previousEnd = range.end;
++                firstRange = false;
++            }
++            if (function.start % 4u != 0 || !function.containsAddress(function.start) ||
++                ranges.back().end != function.end)
++            {
++                throw std::runtime_error("Explicit body does not match callable entry/end for " + function.name);
++            }
++            function.codeRanges = ranges;
++        }
++        else
++        {
++            ranges.push_back({function.start, function.end});
++        }
++
++        for (const auto &range : ranges)
++        {
++            for (uint64_t location = range.begin; location < range.end; location += 4u)
++            {
++                const uint32_t address = static_cast<uint32_t>(location);
++                try
++                {
++                    if (!m_elfParser->isValidAddress(address))
++                    {
++                        if (explicitRanges)
++                        {
++                            throw std::runtime_error("Explicit body contains an unreadable address");
++                        }
++                        {
++                            std::ostringstream msg;
++                            msg << "Invalid address 0x" << std::hex << address << " (truncating decode)";
++                            m_reporter.warningAt("decode", function.name, address, msg.str());
++                        }
++                        truncated = true;
++                        break;
++                    }
++
++                    uint32_t rawInstruction = m_elfParser->readWord(address);
++                    const uint32_t originalInstruction = rawInstruction;
++
++                    auto patchIt = m_config.patches.find(address);
++                    if (patchIt != m_config.patches.end())
++                    {
++                        const PatchClass patchClass = classifyPatchedInstruction(originalInstruction);
++                        if (shouldApplyConfiguredPatch(patchClass, m_config))
++                        {
++                            try
++                            {
++                                rawInstruction = std::stoul(patchIt->second, nullptr, 0);
++                                {
++                                    std::ostringstream msg;
++                                    msg << "Applied patch at 0x" << std::hex << address;
++                                    m_reporter.info("patch", msg.str());
++                                }
++                            }
++                            catch (const std::exception &e)
++                            {
++                                if (explicitRanges)
++                                {
++                                    throw;
++                                }
++                                {
++                                    std::ostringstream msg;
++                                    msg << "Invalid patch value at 0x" << std::hex << address
++                                        << " (" << patchIt->second << "): " << e.what()
++                                        << ". Using original instruction.";
++                                    m_reporter.warningAt("patch", function.name, address, msg.str());
++                                }
++                            }
++                        }
++                    }
++
++                    Instruction inst = m_decoder->decodeInstruction(address, rawInstruction, !m_config.lowMemoryMode);
++
++                    auto mmioIt = m_config.mmioByInstructionAddress.find(address);
++                    if (mmioIt != m_config.mmioByInstructionAddress.end())
++                    {
++                        inst.isMmio = true;
++                        inst.mmioAddress = mmioIt->second;
++                    }
++
++                    instructions.push_back(inst);
++                }
++                catch (const std::exception &e)
++                {
++                    if (explicitRanges)
+                     {
+                         std::ostringstream msg;
+-                        msg << "Invalid address 0x" << std::hex << address << " (truncating decode)";
+-                        m_reporter.warningAt("decode", function.name, address, msg.str());
+-                    }
+-                    truncated = true;
+-                    break;
+-                }
+-
+-                uint32_t rawInstruction = m_elfParser->readWord(address);
+-                const uint32_t originalInstruction = rawInstruction;
+-
+-                auto patchIt = m_config.patches.find(address);
+-                if (patchIt != m_config.patches.end())
+-                {
+-                    const PatchClass patchClass = classifyPatchedInstruction(originalInstruction);
+-                    if (shouldApplyConfiguredPatch(patchClass, m_config))
+-                    {
+-                        try
+-                        {
+-                            rawInstruction = std::stoul(patchIt->second, nullptr, 0);
+-                            {
+-                                std::ostringstream msg;
+-                                msg << "Applied patch at 0x" << std::hex << address;
+-                                m_reporter.info("patch", msg.str());
+-                            }
+-                        }
+-                        catch (const std::exception &e)
+-                        {
+-                            {
+-                                std::ostringstream msg;
+-                                msg << "Invalid patch value at 0x" << std::hex << address
+-                                    << " (" << patchIt->second << "): " << e.what()
+-                                    << ". Using original instruction.";
+-                                m_reporter.warningAt("patch", function.name, address, msg.str());
+-                            }
+-                        }
+-                    }
+-                }
+-
+-                Instruction inst = m_decoder->decodeInstruction(address, rawInstruction, !m_config.lowMemoryMode);
+-
+-                auto mmioIt = m_config.mmioByInstructionAddress.find(address);
+-                if (mmioIt != m_config.mmioByInstructionAddress.end())
+-                {
+-                    inst.isMmio = true;
+-                    inst.mmioAddress = mmioIt->second;
+-                }
+-
+-                instructions.push_back(inst);
+-            }
+-            catch (const std::exception &e)
+-            {
+-                {
++                        msg << "Exact body decode failed for " << function.name << " at 0x"
++                            << std::hex << address << ": " << e.what();
++                        m_reporter.errorAt("decode", function.name, address, msg.str());
++                        throw std::runtime_error(msg.str());
++                    }
+                     std::ostringstream msg;
+                     msg << "Error decoding instruction: " << e.what() << " (truncating decode)";
+                     m_reporter.warningAt("decode", function.name, address, msg.str());
+-                }
+-                truncated = true;
++                    truncated = true;
++                    break;
++                }
++            }
++            if (truncated)
++            {
+                 break;
+             }
+         }
+ 
+         if (instructions.empty())
+         {
++            if (explicitRanges)
++            {
++                throw std::runtime_error("Explicit body has no decoded instructions for " + function.name);
++            }
+             {
+                 std::ostringstream msg;
+                 msg << "No decodable instructions found at 0x" << std::hex << function.start;
+@@ -2199,6 +2313,25 @@
+             return false;
+         }
+ 
++        if (explicitRanges)
++        {
++            for (size_t i = 0; i < instructions.size(); ++i)
++            {
++                const auto &instruction = instructions[i];
++                if (instruction.hasDelaySlot &&
++                    (i + 1u == instructions.size() ||
++                     static_cast<uint64_t>(instructions[i + 1u].address) !=
++                         static_cast<uint64_t>(instruction.address) + 4u))
++                {
++                    std::ostringstream msg;
++                    msg << "Explicit body omits delay slot after 0x" << std::hex << instruction.address
++                        << " in " << function.name;
++                    m_reporter.errorAt("decode", function.name, instruction.address, msg.str());
++                    throw std::runtime_error(msg.str());
++                }
++            }
++        }
++
+         if (truncated)
+         {
+             function.end = instructions.back().address + 4;
+@@ -2230,7 +2363,7 @@
+         {
+             return true;
+         }
+-        return ps2_runtime_calls::isStubName(function.name);
++        return m_config.implicitNameStubs && ps2_runtime_calls::isStubName(function.name);
+     }
+ 
+     bool PS2Recompiler::IsCorrectnessCriticalFunctionName(const std::string &name)

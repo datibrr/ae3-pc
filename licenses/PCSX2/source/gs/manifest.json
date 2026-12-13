@@ -1,0 +1,76 @@
+{
+  "archives": {
+    "pcsx2.tar.gz": {
+      "revision": "8552a8983835612169a05398dac97b58c38bd983",
+      "sha256": "6ef6b5902c5d2fc44cd20a5a8d16b127f88a78d79acb183d20586a7b75243c26",
+      "files": 2518,
+      "directory": "pcsx2",
+      "url": "https://codeload.github.com/PCSX2/pcsx2/tar.gz/8552a8983835612169a05398dac97b58c38bd983"
+    },
+    "fmt.tar.gz": {
+      "revision": "b6f4ceaed0a0a24ccf575fab6c56dd50ccf6f1a9",
+      "sha256": "de3061d275cb5c09c30dd809fcb425dce5bfd1dededcb272231263c95de05c61",
+      "files": 209,
+      "directory": "pcsx2/3rdparty/fmt/fmt",
+      "url": "https://codeload.github.com/fmtlib/fmt/tar.gz/b6f4ceaed0a0a24ccf575fab6c56dd50ccf6f1a9"
+    },
+    "wil.tar.gz": {
+      "revision": "ae986e12b2fa722ba70e9761ae6897565293cbea",
+      "sha256": "420df141408e81aa3e01a4373ec42734216c67c25f192164af5714a3496caec0",
+      "files": 89,
+      "directory": "pcsx2/3rdparty/wil",
+      "url": "https://codeload.github.com/microsoft/wil/tar.gz/ae986e12b2fa722ba70e9761ae6897565293cbea"
+    },
+    "xz.tar.gz": {
+      "revision": "3d566cd519017eee1a400e7961ff14058dfaf33c",
+      "sha256": "de8538dd1bad82c36270e29cf828882ba66ac3680e8150ff5fa72ceea4b14f9e",
+      "files": 381,
+      "directory": "pcsx2/3rdparty/xz/xz",
+      "url": "https://codeload.github.com/PCSX2/xz/tar.gz/3d566cd519017eee1a400e7961ff14058dfaf33c"
+    },
+    "zstd.tar.gz": {
+      "revision": "e47e674cd09583ff0503f0f6defd6d23d8b718d3",
+      "sha256": "2a7b7e5d3f8c759894f0fea9917a590733600574d20cb53f3be827c7c62862e1",
+      "files": 488,
+      "directory": "pcsx2/3rdparty/zstd/zstd",
+      "url": "https://codeload.github.com/facebook/zstd/tar.gz/e47e674cd09583ff0503f0f6defd6d23d8b718d3"
+    },
+    "fast_float.tar.gz": {
+      "revision": "32d21dcecb404514f94fb58660b8029a4673c2c1",
+      "sha256": "8035a9ca28a8e3dfee332c7960af3c06ef0ab5169d5f31228b89c469e882bef7",
+      "files": 58,
+      "directory": "dependencies/fast_float",
+      "url": "https://codeload.github.com/fastfloat/fast_float/tar.gz/32d21dcecb404514f94fb58660b8029a4673c2c1"
+    }
+  },
+  "adapted_source_inputs": {
+    "adapted/GSFunctionMap.cpp": "pcsx2/pcsx2/GS/Renderers/Common/GSFunctionMap.cpp",
+    "adapted/GSRenderer.cpp": "pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.cpp",
+    "adapted/GSRasterizer.cpp": "pcsx2/pcsx2/GS/Renderers/SW/GSRasterizer.cpp"
+  },
+  "patch_sha256": "8b74e02c82b76791d56f262fb5691d586605a6cf87a4b670cea3788496ab9876",
+  "patched_files": {
+    "CMakeLists.txt": "0083b2033d808c15513445177d36fcbd960feba8fae5ff77a3a90049a50495bd",
+    "adapted/GSFunctionMap.cpp": "afad35d8c6fd1b0154c179458b72fde8e32753f005349f92593da2bb3295b94a",
+    "adapted/GSRasterizer.cpp": "79f417e7c0caf5a339565eb72219403b58b6d92775ffdc1177f34aff1234d490",
+    "adapted/GSRenderer.cpp": "9c25966aa756ebe60f2936b34f00ddd72c81142869d4fdc4be18ad9605ae942e",
+    "ae3_gpu_clut_latch.h": "d892743515cc3c7cfd07ba67b9eddf963ff7e6124a60fef22926aa71e94ca828",
+    "ae3_gs_raw_api.h": "6a6d72e2806f53b1402f34452b4960abb4df6a8643c3c1ac84951927c1c839a2",
+    "ae3_raw_gif_stream.h": "d702454310600fc8504cbe266f8835fd7ac2771531076f87389830b84c474f91",
+    "exports.def": "7c452bae71f7d91845c7a55ad3ca1e7f80c863c3e0437e8badff4895b24fae12",
+    "gs_config.cpp": "a2defba789a4557c0398d5e7bb08b1748db5bc12e4059cf38311d26005c05058",
+    "gs_helpers.cpp": "86c5c99b3818535320986813b7d568c359b9b82b7e90b6509b1917d39054463b",
+    "gs_host.cpp": "e69eb97154cb96728cfd2828d6a5ccabc2f0b0883389712e22e17c268701a9ec",
+    "gs_module_api.h": "5eb876c06ee18c84e59c68a7df21a565ef2df219600eec3782cba6b309e5c85e",
+    "gs_module_v2.cpp": "31b6f6f44d2616b1cc70013f12fb8887e7ba0a86016c82be19cad2e1c170faf7",
+    "gs_vertex_init.cpp": "dc98601f8e616a6a7fc3a6445e558ba514386e6a654f3ca8ff6fc040aae1f957",
+    "overlay/SaveState.h": "c33c6b8eb53b26e58bb2d163f9df7862e46ef9e747bc43d3ff66c021df0f569f",
+    "overlay/gs/gs_privileged_snapshot.h": "622f6485901d0cf80b23af7d6576a31f8305bd73f6fe79ad65b6848349dcf723",
+    "pcsx2/pcsx2/GS/GSClut.cpp": "82affdfe1387005412c074e412ac94f30ca8ee2f3a827e6638e04b986e381d53",
+    "pcsx2/pcsx2/GS/GSClut.h": "787af76a2d877a48856e38fec15b4cef075c3724592802f18cf395315adf1937",
+    "pcsx2/pcsx2/GS/GSLocalMemoryMultiISA.cpp": "e9374d01d4d8fe3fbd0b317686568e18646be323b396e45403e0798e75ae7c5b",
+    "pcsx2/pcsx2/GS/GSState.cpp": "fc4676e48189efa993a0d730fbab3e4d4bbe6443f72b559d3963a9261a8eb951",
+    "pcsx2/pcsx2/GS/Renderers/DX11/GSDevice11.h": "9448c44743376a30786221ce78bb59287a3dd9c659e3b52c495783efefc7ccea",
+    "pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp": "0072cbe3d7b041432017aeb5279be8195fc07fca2277c763d2c879b1d9ccde6b"
+  }
+}

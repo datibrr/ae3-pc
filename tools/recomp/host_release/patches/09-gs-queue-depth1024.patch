@@ -1,0 +1,16 @@
+--- a/ae3_objects/gs_worker_backend/d04/worker/gs_worker_backend.cpp
++++ b/ae3_objects/gs_worker_backend/d04/worker/gs_worker_backend.cpp
+@@ -825,5 +825,13 @@
+                                                   size_t maxCommands, size_t maxUploadBytes)
+ {
+     const HostScope caller;
++#if defined(PS2X_RESEARCH_PRIVATE_IO) && PS2X_RESEARCH_PRIVATE_IO
++    if (maxCommands == 256u)
++    {
++        const char* depth = std::getenv("PS2X_RESEARCH_GS_QUEUE_DEPTH1024");
++        if (depth && depth[0] == '1' && depth[1] == '\0')
++            maxCommands = 1024u;
++    }
++#endif
+     return std::make_unique<GSWorkerBackend>(std::move(backend), maxCommands, maxUploadBytes);
+ }

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+<title id="title">Beacon - 2.5D</title>
+<path fill="#FF5A5A" d="M94 72 L95.5 51 C96.7 34.2 108.7 26 128 26 C147.3 26 159.3 34.2 160.5 51 L162 72 Q128 63 94 72 Z"/><path fill="#F1F5F9" d="M26 160 C32 114 73 79 128 79 C183 79 224 114 230 160 C168 135.5 88 135.5 26 160 Z"/><path fill="#F1F5F9" d="M32.5 171.5 C94 148.5 162 148.5 223.5 171.5 C235.5 176 229.5 193 217.5 189 C160 168 96 168 38.5 189 C26.5 193 20.5 176 32.5 171.5 Z"/><defs><clipPath id="dome"><path d="M26 160 C32 114 73 79 128 79 C183 79 224 114 230 160 C168 135.5 88 135.5 26 160 Z"/></clipPath><clipPath id="brim"><path d="M32.5 171.5 C94 148.5 162 148.5 223.5 171.5 C235.5 176 229.5 193 217.5 189 C160 168 96 168 38.5 189 C26.5 193 20.5 176 32.5 171.5 Z"/></clipPath><clipPath id="lamp"><path d="M94 72 L95.5 51 C96.7 34.2 108.7 26 128 26 C147.3 26 159.3 34.2 160.5 51 L162 72 Q128 63 94 72 Z"/></clipPath></defs>
+<path fill="#C5CFDB" clip-path="url(#dome)" d="M128 79 C169 89 192 123 192 164 H240 V72 Z"/>
+<path fill="#A6B4C6" clip-path="url(#brim)" d="M192 153 Q205 160 240 168 V199 L184 192 Z"/>
+<path fill="#DF454E" clip-path="url(#lamp)" d="M135 25 C153 37 152 58 150 73 L167 76 V23 Z"/><rect x="85" y="189" width="22" height="37" rx="11" fill="#F1F5F9"/><rect x="149" y="189" width="22" height="37" rx="11" fill="#F1F5F9"/>
+</svg>

@@ -1,0 +1,188 @@
+{
+  "component": "Imported PCSX2 BDEC kernel and separately adapted L1 owner/DMA connection",
+  "repository": "https://github.com/PCSX2/pcsx2",
+  "tag": "v1.7.4988",
+  "git_tree": "8552a8983835612169a05398dac97b58c38bd983",
+  "git_tree_kind": "Git tree ID; not represented as a commit ID",
+  "sources": [
+    {
+      "path": "pcsx2/IPU/IPU_MultiISA.cpp",
+      "revision": "v1.7.4988",
+      "sha256": "e24490c39d05889ffe3c680638cfe87d1385606f3706eb49b95df436cf1f043e",
+      "bytes": 44251,
+      "url": "https://raw.githubusercontent.com/PCSX2/pcsx2/v1.7.4988/pcsx2/IPU/IPU_MultiISA.cpp"
+    },
+    {
+      "path": "pcsx2/IPU/IPU_MultiISA.h",
+      "revision": "v1.7.4988",
+      "sha256": "65a0b75d7a24ee59b203538e7a630aac9a0518f8fd77aef78d9c46f8c74cb33c",
+      "bytes": 4258,
+      "url": "https://raw.githubusercontent.com/PCSX2/pcsx2/v1.7.4988/pcsx2/IPU/IPU_MultiISA.h"
+    },
+    {
+      "path": "pcsx2/IPU/mpeg2_vlc.h",
+      "revision": "v1.7.4988",
+      "sha256": "fa121be1fdf98a4c5c6742b82e9a629270e4b6fa7f2177383aab01b60b4ed58d",
+      "bytes": 17170,
+      "url": "https://raw.githubusercontent.com/PCSX2/pcsx2/v1.7.4988/pcsx2/IPU/mpeg2_vlc.h"
+    },
+    {
+      "path": "pcsx2/IPU/IPU.cpp",
+      "revision": "v1.7.4988",
+      "sha256": "cea4f4cc501030f21c62d61ef96159e0fb2384ae750bed696d6e0a51e5082688",
+      "bytes": 13471,
+      "url": "https://raw.githubusercontent.com/PCSX2/pcsx2/v1.7.4988/pcsx2/IPU/IPU.cpp"
+    },
+    {
+      "path": "pcsx2/IPU/IPU.h",
+      "revision": "v1.7.4988",
+      "sha256": "80b7e5cc6826795bb7b55d29670e7bee5676ecf4f374eb6f6420dd66c376490c",
+      "bytes": 6443,
+      "url": "https://raw.githubusercontent.com/PCSX2/pcsx2/v1.7.4988/pcsx2/IPU/IPU.h"
+    },
+    {
+      "path": "pcsx2/Dmac.cpp",
+      "revision": "v1.7.4988",
+      "sha256": "156fad26c946a3f603c9f97012a1211f02e0f58232d135f6de54c95894166ebb",
+      "bytes": 16794,
+      "url": "https://raw.githubusercontent.com/PCSX2/pcsx2/v1.7.4988/pcsx2/Dmac.cpp",
+      "role": "Reference for the separate Memory DMA3 adapter; not a copied decoder section."
+    },
+    {
+      "path": "pcsx2/Dmac.h",
+      "revision": "v1.7.4988",
+      "sha256": "75015ccf7217fa128154aa07db32c9e3200ebee50a169837a025f58257273e04",
+      "bytes": 13702,
+      "url": "https://raw.githubusercontent.com/PCSX2/pcsx2/v1.7.4988/pcsx2/Dmac.h",
+      "role": "Reference for the separate Memory DMA3 adapter; not a copied decoder section."
+    },
+    {
+      "path": "pcsx2/IPU/IPUdma.cpp",
+      "revision": "v1.7.4988",
+      "sha256": "341021bf4079428f24eefe76592b056ac6cb730d34832e1bc4cd03f31944692f",
+      "bytes": 8207,
+      "url": "https://raw.githubusercontent.com/PCSX2/pcsx2/v1.7.4988/pcsx2/IPU/IPUdma.cpp",
+      "role": "Reference for the separate Memory DMA3 adapter; not a copied decoder section."
+    }
+  ],
+  "source_sections": [
+    {
+      "label": "clip and transformed zigzag construction",
+      "begin": "static constexpr std::array<u8, 1024> make_clip_lut()",
+      "end": "alignas(16) const std::array<u8, 1024> g_idct_clip_lut",
+      "first_line": 37,
+      "bytes": 1160,
+      "sha256": "3df1ab61d97d89f0cecca88f0b9ee6b260c80a2eee350abbef6005ebf31220c9"
+    },
+    {
+      "label": "macroblocks and decoder state",
+      "begin": "struct macroblock_8{",
+      "end": "alignas(16) extern decoder_t decoder;",
+      "first_line": 38,
+      "bytes": 2424,
+      "sha256": "a66ce029f1a634c8f0b6b41ed4a86e920901db52d80e36cae4bba2f1f04feb10"
+    },
+    {
+      "label": "scan pack type",
+      "begin": "struct mpeg2_scan_pack",
+      "end": "alignas(16) extern const std::array<u8, 1024> g_idct_clip_lut;",
+      "first_line": 170,
+      "bytes": 55,
+      "sha256": "b0d36d23b503a4abb79915e2e99cc95a3d7a1f4eda42eef3342873bff64f6f93"
+    },
+    {
+      "label": "integer IDCT and copy/add",
+      "begin": "#define W1 2841",
+      "end": "/* Bitstream and buffer needs to be reallocated",
+      "first_line": 210,
+      "bytes": 4562,
+      "sha256": "4a6422321140c4ac85b02743873da25d366231a659f728298648350b2435da7b"
+    },
+    {
+      "label": "DC/AC decode, inverse quantization and six-block helpers",
+      "begin": "__fi static int get_luma_dc_dct_diff()",
+      "end": "__fi static void finishmpeg2sliceIDEC()",
+      "first_line": 555,
+      "bytes": 7500,
+      "sha256": "4ef726c9d8c5231c8337038815c05d84277a710a2c2eb14abb73e679d04ad9eb"
+    },
+    {
+      "label": "BDEC six-block output/resume machine",
+      "begin": "__fi static bool mpeg2_slice()",
+      "end": "//////////////////////////////////////////////////////\n// IPU Commands",
+      "first_line": 1273,
+      "bytes": 6504,
+      "sha256": "f7ed17b94a9cdc7397fa6e7d84070088a829a36027b295fc3df5a79219346066"
+    },
+    {
+      "label": "BDEC command parameter setup",
+      "begin": "static __ri void ipuBDEC(tIPU_CMD_BDEC bdec)",
+      "end": "static void ipuSETTH",
+      "first_line": 435,
+      "bytes": 749,
+      "sha256": "0d2368057288b7a4099fcefa23dceeee01243342902c8a9d3b8b437cd8359838"
+    },
+    {
+      "label": "BDEC command bitfield",
+      "begin": "union tIPU_CMD_BDEC",
+      "end": "union tIPU_CMD_CSC",
+      "first_line": 177,
+      "bytes": 424,
+      "sha256": "dbb08ede6a2cce45f61b8c3fd262fbb4a4f9b38d39b6dcafd62fcc24d30921ab"
+    },
+    {
+      "label": "nonlinear quantizer32",
+      "begin": "alignas(16) const int non_linear_quantizer_scale[32]",
+      "end": "uint eecount_on_last_vdec",
+      "first_line": 46,
+      "bytes": 193,
+      "sha256": "1a6e99ad11bf132a314958c96df2655a781862a6465bee8948674bea98acce23"
+    }
+  ],
+  "covered_files": [
+    "ps2xRuntime/src/lib/bdec_import.h",
+    "ps2xRuntime/src/lib/original_mpeg2_vlc.h",
+    "ps2xRuntime/src/lib/ps2_ipu_bdec_adapter.h",
+    "ps2xRuntime/src/lib/ps2_ipu_init_state.h",
+    "ps2xRuntime/src/lib/ps2_ipu_dma_service.h",
+    "ps2xRuntime/src/lib/ps2_memory.cpp"
+  ],
+  "licenses": [
+    {
+      "path": "LICENSES/COPYING.GPLv3",
+      "bytes": 35147,
+      "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+    },
+    {
+      "path": "LICENSES/COPYING.LGPLv3",
+      "bytes": 7651,
+      "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768"
+    },
+    {
+      "path": "LICENSES/PCSX2_IPU_MultiISA_NOTICE.txt",
+      "bytes": 1147,
+      "sha256": "481981c36538450f2d63e18d0dc9b191692ad4e99612dd484e54fbe54bc1eb44"
+    },
+    {
+      "path": "LICENSES/MPEG2_VLC_NOTICE.txt",
+      "bytes": 1023,
+      "sha256": "f6fea686db85edb3ade87419e2ba5cbca296f7a078d8d0b0e91c1167f3915c23"
+    }
+  ],
+  "transformations": [
+    "Original arithmetic/DC/AC/IDCT bodies retained; static member qualifiers removed for per-instance access.",
+    "Global mutable decoder/pos/tab/ready state becomes one Kernel instance.",
+    "Original hardware/FIFO/scheduling reads/writes route only to pure virtual Port methods.",
+    "Unsupported resume/invariant states throw; no default/no-op Port implementation.",
+    "BDEC log/debug counter omitted; integer quantizer setup retained.",
+    "Original legacy conversion warning4244 suppressed for imported bodies only.",
+    "Strict guard for malformed non-intra AC before an uninitialized last value could reach IDCT_Add.",
+    "Precheck the entire transformed intra block against the original clip-LUT range before any LUT read; unsupported range stops, no guessed clamp.",
+    "Separate stationary per-InitState adapter supplies existing input/quantization/control ownership and an8-QW output ring.",
+    "Memory owns normal DMA3 RAM/SPR writes, and commits output only after the actual memory write.",
+    "Original imported decoder and VLC source-specific notices are retained; the combined core is marked GPL-3.0-or-later."
+  ],
+  "native_frozen_header_sha256": "7836b0d9d679aeeb0495ffc4a427721d1fa44dca60f80807f42e7fc73d8a8bdf",
+  "metadata_header_sha256": "e4ca7faacc72ae9186d85ce2e20de14a485c5f52d5f8d490b8b8ce16c9d825c1",
+  "code_from_pragma_once_byte_identical": true
+}

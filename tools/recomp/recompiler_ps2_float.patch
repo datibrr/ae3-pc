@@ -1,0 +1,298 @@
+--- a/ps2xRecomp/src/lib/fpu_translator.cpp
++++ b/ps2xRecomp/src/lib/fpu_translator.cpp
+@@ -20,7 +20,6 @@
+         uint8_t format = inst.rs; // Format field
+         uint32_t ft = inst.rt;    // FPU source register
+         uint32_t fs = inst.rd;    // FPU source register
+-        uint32_t fd = inst.sa;    // FPU destination register
+         uint32_t function = inst.function;
+ 
+         switch (format)
+@@ -30,135 +29,49 @@
+         case COP1_MT:
+             return fmt::format("{{ uint32_t bits = GPR_U32(ctx, {}); std::memcpy(&ctx->f[{}], &bits, sizeof(bits)); }}", ft, fs);
+         case COP1_CF:
+-            if (fs == 31)
+-                return fmt::format("SET_GPR_U32(ctx, {}, ctx->fcr31);", ft); // FCR31 contains status/control
+-            if (fs == 0)
+-                return fmt::format("SET_GPR_U32(ctx, {}, 0x00000000);", ft); // FCR0 is the FPU implementation register
+-            return fmt::format("SET_GPR_U32(ctx, {}, 0); // Unimplemented FCR{}", ft, fs);
++            if ((fs & 16u) != 0u)
++                return fmt::format("SET_GPR_U32(ctx, {}, (ctx->fcr31 & 0x0083C078u) | 0x01000001u);", ft);
++            return fmt::format("SET_GPR_U32(ctx, {}, 0x00002E30u);", ft);
+         case COP1_CT:
+             if (fs == 31)
+-                return fmt::format("ctx->fcr31 = GPR_U32(ctx, {}) & 0x0183FFFF;", ft);
+-            else
+-                return fmt::format("// CTC1 to FCR{} ignored", fs);
+-            return "";
++                return fmt::format("ctx->fcr31 = (GPR_U32(ctx, {}) & 0x0083C078u) | 0x01000001u;", ft);
++            return fmt::format("// CTC1 to FCR{} ignored", fs);
+         case COP1_BC:
+             return "// FPU branch instruction - handled elsewhere";
+         case COP1_S:
+             switch (function)
+             {
+             case COP1_S_ADD:
+-                return fmt::format("ctx->f[{}] = FPU_ADD_S(ctx->f[{}], ctx->f[{}]);", fd, fs, ft);
+             case COP1_S_SUB:
+-                return fmt::format("ctx->f[{}] = FPU_SUB_S(ctx->f[{}], ctx->f[{}]);", fd, fs, ft);
+             case COP1_S_MUL:
+-                return fmt::format("ctx->f[{}] = FPU_MUL_S(ctx->f[{}], ctx->f[{}]);", fd, fs, ft);
+             case COP1_S_DIV:
+-                return fmt::format("{{ extern float Ps2EeDivS(float, float); "
+-                                   "extern uint32_t Ps2EeDivFcr31(uint32_t, uint32_t, uint32_t); "
+-                                   "uint32_t fsBits, ftBits; "
+-                                   "std::memcpy(&fsBits, &ctx->f[{}], sizeof(fsBits)); "
+-                                   "std::memcpy(&ftBits, &ctx->f[{}], sizeof(ftBits)); "
+-                                   "ctx->fcr31 = Ps2EeDivFcr31(ctx->fcr31, fsBits, ftBits); "
+-                                   "ctx->f[{}] = Ps2EeDivS(ctx->f[{}], ctx->f[{}]); }}",
+-                                   fs, ft, fd, fs, ft);
+             case COP1_S_SQRT:
+-                return fmt::format("{{ extern float Ps2EeSqrtS(float); "
+-                                   "extern uint32_t Ps2EeSqrtFcr31(uint32_t, uint32_t); "
+-                                   "uint32_t ftBits; std::memcpy(&ftBits, &ctx->f[{}], sizeof(ftBits)); "
+-                                   "ctx->fcr31 = Ps2EeSqrtFcr31(ctx->fcr31, ftBits); "
+-                                   "ctx->f[{}] = Ps2EeSqrtS(ctx->f[{}]); }}", ft, fd, ft);
+             case COP1_S_ABS:
+-                return fmt::format("ctx->f[{}] = FPU_ABS_S(ctx->f[{}]);", fd, fs);
+             case COP1_S_MOV:
+-                return fmt::format("ctx->f[{}] = FPU_MOV_S(ctx->f[{}]);", fd, fs);
+             case COP1_S_NEG:
+-                return fmt::format("ctx->f[{}] = FPU_NEG_S(ctx->f[{}]);", fd, fs);
+-            case COP1_S_ROUND_W:
+-                return fmt::format("{{ int32_t tmp = FPU_ROUND_W_S(ctx->f[{}]); std::memcpy(&ctx->f[{}], &tmp, sizeof(tmp)); }}", fs, fd);
+-            case COP1_S_TRUNC_W:
+-                return fmt::format("{{ int32_t tmp = FPU_TRUNC_W_S(ctx->f[{}]); std::memcpy(&ctx->f[{}], &tmp, sizeof(tmp)); }}", fs, fd);
+-            case COP1_S_CEIL_W:
+-                return fmt::format("{{ int32_t tmp = FPU_CEIL_W_S(ctx->f[{}]); std::memcpy(&ctx->f[{}], &tmp, sizeof(tmp)); }}", fs, fd);
+-            case COP1_S_FLOOR_W:
+-                return fmt::format("{{ int32_t tmp = FPU_FLOOR_W_S(ctx->f[{}]); std::memcpy(&ctx->f[{}], &tmp, sizeof(tmp)); }}", fs, fd);
++            case COP1_S_RSQRT:
++            case COP1_S_ADDA:
++            case COP1_S_SUBA:
++            case COP1_S_MULA:
++            case COP1_S_MADD:
++            case COP1_S_MSUB:
++            case COP1_S_MADDA:
++            case COP1_S_MSUBA:
+             case COP1_S_CVT_W:
+-                // EE CVT.W.S truncates independently of the host rounding mode.
+-                // Only cast the exponent range that fits int32_t; larger EE
+-                // words (including IEEE Inf/NaN encodings) saturate by sign.
+-                return fmt::format("{{ uint32_t bits; std::memcpy(&bits, &ctx->f[{}], sizeof(bits)); "
+-                                   "int32_t tmp = (bits & 0x7F800000u) <= 0x4E800000u ? static_cast<int32_t>(ctx->f[{}]) : "
+-                                   "((bits & 0x80000000u) != 0u ? (-2147483647 - 1) : 2147483647); "
+-                                   "std::memcpy(&ctx->f[{}], &tmp, sizeof(tmp)); }}", fs, fs, fd);
+-            case COP1_S_RSQRT:
+-                return fmt::format("{{ extern float Ps2EeRsqrtS(float, float); "
+-                                   "extern uint32_t Ps2EeRsqrtFcr31(uint32_t, uint32_t, uint32_t); "
+-                                   "uint32_t fsBits, ftBits; "
+-                                   "std::memcpy(&fsBits, &ctx->f[{}], sizeof(fsBits)); "
+-                                   "std::memcpy(&ftBits, &ctx->f[{}], sizeof(ftBits)); "
+-                                   "ctx->fcr31 = Ps2EeRsqrtFcr31(ctx->fcr31, fsBits, ftBits); "
+-                                   "ctx->f[{}] = Ps2EeRsqrtS(ctx->f[{}], ctx->f[{}]); }}",
+-                                   fs, ft, fd, fs, ft);
+-            case COP1_S_ADDA:
+-                return fmt::format("FPU_SET_ACC(ctx, FPU_ADD_S(ctx->f[{}], ctx->f[{}]));", fs, ft);
+-            case COP1_S_SUBA:
+-                return fmt::format("FPU_SET_ACC(ctx, FPU_SUB_S(ctx->f[{}], ctx->f[{}]));", fs, ft);
+-            case COP1_S_MULA:
+-                return fmt::format("FPU_SET_ACC(ctx, FPU_MUL_S(ctx->f[{}], ctx->f[{}]));", fs, ft);
+-            case COP1_S_MADD:
+-                return fmt::format("ctx->f[{}] = FPU_ADD_S(ctx->f_acc, FPU_MUL_S(ctx->f[{}], ctx->f[{}]));", fd, fs, ft);
+-            case COP1_S_MSUB:
+-                return fmt::format("ctx->f[{}] = FPU_SUB_S(ctx->f_acc, FPU_MUL_S(ctx->f[{}], ctx->f[{}]));", fd, fs, ft);
+-            case COP1_S_MADDA:
+-                return fmt::format("FPU_SET_ACC(ctx, FPU_ADD_S(ctx->f_acc, FPU_MUL_S(ctx->f[{}], ctx->f[{}])));", fs, ft);
+-            case COP1_S_MSUBA:
+-                return fmt::format("FPU_SET_ACC(ctx, FPU_SUB_S(ctx->f_acc, FPU_MUL_S(ctx->f[{}], ctx->f[{}])));", fs, ft);
+             case COP1_S_MAX:
+-                return fmt::format("ctx->f[{}] = std::max(ctx->f[{}], ctx->f[{}]);", fd, fs, ft);
+             case COP1_S_MIN:
+-                return fmt::format("ctx->f[{}] = std::min(ctx->f[{}], ctx->f[{}]);", fd, fs, ft);
+             case COP1_S_C_F:
+-                return fmt::format("ctx->fcr31 &= ~0x800000;");
+-            case COP1_S_C_UN:
+-                return fmt::format("ctx->fcr31 = (FPU_C_UN_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
+             case COP1_S_C_EQ:
+-                return fmt::format("ctx->fcr31 = (FPU_C_EQ_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
+-            case COP1_S_C_UEQ:
+-                return fmt::format("ctx->fcr31 = (FPU_C_UEQ_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
+             case COP1_S_C_OLT:
+-                return fmt::format("ctx->fcr31 = (FPU_C_OLT_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
+-            case COP1_S_C_ULT:
+-                return fmt::format("ctx->fcr31 = (FPU_C_ULT_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
+             case COP1_S_C_OLE:
+-                return fmt::format("ctx->fcr31 = (FPU_C_OLE_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
+-            case COP1_S_C_ULE:
+-                return fmt::format("ctx->fcr31 = (FPU_C_ULE_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
+-            case COP1_S_C_SF:
+-                return fmt::format("ctx->fcr31 &= ~0x800000;");
+-            case COP1_S_C_NGLE:
+-                return fmt::format("ctx->fcr31 = (FPU_C_NGLE_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
+-            case COP1_S_C_SEQ:
+-                return fmt::format("ctx->fcr31 = (FPU_C_SEQ_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
+-            case COP1_S_C_NGL:
+-                return fmt::format("ctx->fcr31 = (FPU_C_NGL_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
+-            case COP1_S_C_LT:
+-                return fmt::format("ctx->fcr31 = (FPU_C_LT_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
+-            case COP1_S_C_NGE:
+-                return fmt::format("ctx->fcr31 = (FPU_C_NGE_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
+-            case COP1_S_C_LE:
+-                return fmt::format("ctx->fcr31 = (FPU_C_LE_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
+-            case COP1_S_C_NGT:
+-                return fmt::format("ctx->fcr31 = (FPU_C_NGT_S(ctx->f[{}], ctx->f[{}])) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);", fs, ft);
++                return fmt::format("Ps2EeFpuOp(ctx, 0x{:08X}u);", inst.raw);
+             default:
+-                return m_codeGenerator.emitUnhandledInstruction(inst, fmt::format("Unhandled FPU.S instruction: function 0x{:X}", function));
++                return m_codeGenerator.emitUnhandledInstruction(inst, fmt::format("Unhandled EE FPU.S instruction: function 0x{:X}", function));
+             }
+         case COP1_W:
+-            switch (function)
+-            {
+-            case COP1_W_CVT_S:
+-                return fmt::format("{{ int32_t tmp; std::memcpy(&tmp, &ctx->f[{}], sizeof(tmp)); ctx->f[{}] = FPU_CVT_S_W(tmp); }}", fs, fd);
+-            default:
+-                return m_codeGenerator.emitUnhandledInstruction(inst, fmt::format("Unhandled FPU.W instruction: function 0x{:X}", function));
+-            }
++            if (function == COP1_W_CVT_S)
++                return fmt::format("Ps2EeFpuOp(ctx, 0x{:08X}u);", inst.raw);
++            return m_codeGenerator.emitUnhandledInstruction(inst, fmt::format("Unhandled EE FPU.W instruction: function 0x{:X}", function));
+         default:
+             return m_codeGenerator.emitUnhandledInstruction(inst, fmt::format("Unhandled FPU instruction: format 0x{:X}, function 0x{:X}", format, function));
+         }
+--- a/ps2xRecomp/src/lib/function_emitter.cpp
++++ b/ps2xRecomp/src/lib/function_emitter.cpp
+@@ -79,17 +79,65 @@
+ 
+         const bool needsVuFmacHelper = std::any_of(instructions.begin(), instructions.end(), [](const Instruction &inst)
+         {
+-            return codegen::vuWritesRegularMacFlags(inst.raw);
++            return codegen::vuWritesRegularMacFlags(inst.raw) ||
++                   (inst.raw & 0xFFE0003Fu) == 0x4BC0002Eu ||
++                   (inst.raw & 0xFFE007FFu) == 0x4BC002FEu;
+         });
+         if (needsVuFmacHelper)
+             ss << "void Ps2Vu0Fmac(R5900Context*, uint32_t);\n\n";
+ 
+-        const bool needsVuRsqrtHelper = std::any_of(instructions.begin(), instructions.end(), [](const Instruction &inst)
+-        {
+-            return (inst.raw & 0xFE0007FFu) == 0x4A0003BEu;
++        const struct { uint32_t opcode; const char *name; } vuFdivHelpers[] = {
++            {0x4A0003BCu, "Ps2Vu0Div"},
++            {0x4A0003BDu, "Ps2Vu0Sqrt"},
++            {0x4A0003BEu, "Ps2Vu0Rsqrt"},
++        };
++        for (const auto &helper : vuFdivHelpers)
++        {
++            if (std::any_of(instructions.begin(), instructions.end(), [&helper](const Instruction &inst)
++                { return (inst.raw & 0xFE0007FFu) == helper.opcode; }))
++                ss << "void " << helper.name << "(R5900Context*, uint32_t);\n\n";
++        }
++
++        const bool needsEeFpuHelper = std::any_of(instructions.begin(), instructions.end(), [](const Instruction &inst)
++        {
++            if ((inst.raw >> 26) != 0x11u)
++                return false;
++            const uint32_t format = (inst.raw >> 21) & 31u;
++            const uint32_t function = inst.raw & 63u;
++            if (format == 0x14u)
++                return function == 0x20u;
++            if (format != 0x10u)
++                return false;
++            switch (function)
++            {
++            case 0x00u: case 0x01u: case 0x02u: case 0x03u:
++            case 0x04u: case 0x05u: case 0x06u: case 0x07u:
++            case 0x16u: case 0x18u: case 0x19u: case 0x1Au:
++            case 0x1Cu: case 0x1Du: case 0x1Eu: case 0x1Fu:
++            case 0x24u: case 0x28u: case 0x29u: case 0x30u:
++            case 0x32u: case 0x34u: case 0x36u:
++                return true;
++            default:
++                return false;
++            }
+         });
+-        if (needsVuRsqrtHelper)
+-            ss << "void Ps2Vu0Rsqrt(R5900Context*, uint32_t);\n\n";
++        if (needsEeFpuHelper)
++            ss << "void Ps2EeFpuOp(R5900Context*, uint32_t);\n\n";
++
++        const bool needsVuFloatHelper = std::any_of(instructions.begin(), instructions.end(), [](const Instruction &inst)
++        {
++            if ((inst.raw & 0xFE000000u) != 0x4A000000u)
++                return false;
++            const uint32_t function = inst.raw & 0x3Fu;
++            const uint32_t special2 = inst.raw & 0x7FFu;
++            return (function >= 0x10u && function <= 0x17u) || function == 0x1Du ||
++                   function == 0x1Fu || function == 0x2Bu || function == 0x2Fu ||
++                   (special2 >= 0x13Cu && special2 <= 0x13Fu) ||
++                   (special2 >= 0x17Cu && special2 <= 0x17Fu) ||
++                   (special2 >= 0x43Cu && special2 <= 0x43Fu);
++        });
++        if (needsVuFloatHelper)
++            ss << "void Ps2Vu0FloatOp(R5900Context*, uint32_t);\n\n";
+ 
+         CodeGenerator::AnalysisResult analysisResult = cg.collectInternalBranchTargets(function, instructions);
+         analysisResult.entryPoints.insert(function.start);
+--- a/ps2xRecomp/src/lib/vu_translator.cpp
++++ b/ps2xRecomp/src/lib/vu_translator.cpp
+@@ -20,10 +20,28 @@
+     {
+         // VF0 is a constant source. Its destination is a per-instruction sink,
+         // so loads, address updates and other instruction effects still run.
+-        if (codegen::vuWritesRegularMacFlags(inst.raw))
++        if (codegen::vuWritesRegularMacFlags(inst.raw) ||
++            (inst.raw & 0xFFE0003Fu) == 0x4BC0002Eu ||
++            (inst.raw & 0xFFE007FFu) == 0x4BC002FEu)
+             return fmt::format("Ps2Vu0Fmac(ctx, 0x{:08X}u);", inst.raw);
+-        if ((inst.raw & 0xFE0007FFu) == 0x4A0003BEu)
++        switch (inst.raw & 0xFE0007FFu)
++        {
++        case 0x4A0003BCu:
++            return fmt::format("Ps2Vu0Div(ctx, 0x{:08X}u);", inst.raw);
++        case 0x4A0003BDu:
++            return fmt::format("Ps2Vu0Sqrt(ctx, 0x{:08X}u);", inst.raw);
++        case 0x4A0003BEu:
+             return fmt::format("Ps2Vu0Rsqrt(ctx, 0x{:08X}u);", inst.raw);
++        }
++        const uint32_t function = inst.raw & 0x3Fu;
++        const uint32_t special2 = inst.raw & 0x7FFu;
++        if ((inst.raw & 0xFE000000u) == 0x4A000000u &&
++            ((function >= 0x10u && function <= 0x17u) || function == 0x1Du ||
++             function == 0x1Fu || function == 0x2Bu || function == 0x2Fu ||
++             (special2 >= 0x13Cu && special2 <= 0x13Fu) ||
++             (special2 >= 0x17Cu && special2 <= 0x17Fu) ||
++             (special2 >= 0x43Cu && special2 <= 0x43Fu)))
++            return fmt::format("Ps2Vu0FloatOp(ctx, 0x{:08X}u);", inst.raw);
+         return "{ __m128 vu0_discard = _mm_setzero_ps(); " + translateImpl(inst) + "\n}";
+     }
+ 
+@@ -57,7 +75,7 @@
+             case VU0_CR_CLIP:
+                 return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_clip_flags & 0x00FFFFFFu);", rt);
+             case VU0_CR_R:
+-                return fmt::format("SET_GPR_U32(ctx, {}, static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_castps_si128(ctx->vu0_r))));", rt);
++                return fmt::format("SET_GPR_U32(ctx, {}, (static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_castps_si128(ctx->vu0_r))) & 0x007FFFFFu) | 0x3F800000u);", rt);
+             case VU0_CR_I:
+                 return fmt::format("{{ uint32_t bits; std::memcpy(&bits, &ctx->vu0_i, sizeof(bits)); SET_GPR_U32(ctx, {}, bits); }}", rt);
+             case VU0_CR_Q:
+@@ -94,7 +112,7 @@
+             switch (rd)
+             {
+             case VU0_CR_STATUS:
+-                return fmt::format("ctx->vu0_status = static_cast<uint16_t>(GPR_U32(ctx, {}) & 0xFFFFu);", rt);
++                return fmt::format("ctx->vu0_status = static_cast<uint16_t>((ctx->vu0_status & 0x003Fu) | (GPR_U32(ctx, {}) & 0x0FC0u));", rt);
+             case VU0_CR_MAC:
+             case VU0_CR_TPC:
+             case VU0_CR_VPU_STAT:
+@@ -102,7 +120,7 @@
+             case VU0_CR_CLIP:
+                 return fmt::format("ctx->vu0_clip_flags = GPR_U32(ctx, {}) & 0x00FFFFFFu;", rt);
+             case VU0_CR_R:
+-                return fmt::format("ctx->vu0_r = _mm_castsi128_ps(_mm_set1_epi32(static_cast<int32_t>(GPR_U32(ctx, {}))));", rt);
++                return fmt::format("ctx->vu0_r = _mm_castsi128_ps(_mm_set1_epi32(static_cast<int32_t>((GPR_U32(ctx, {}) & 0x007FFFFFu) | 0x3F800000u)));", rt);
+             case VU0_CR_I:
+                 return fmt::format("{{ uint32_t tmp = GPR_U32(ctx, {}); std::memcpy(&ctx->vu0_i, &tmp, sizeof(tmp)); }}", rt);
+             case VU0_CR_Q:

@@ -1,0 +1,176 @@
+{
+  "static_link_sources": [
+    {
+      "component": "fmt",
+      "source_archive": "fmt.tar.gz",
+      "example_source": "src/format.cc"
+    },
+    {
+      "component": "png",
+      "source_archive": "pcsx2.tar.gz",
+      "example_source": "3rdparty/libpng/png.c"
+    },
+    {
+      "component": "jpeg",
+      "source_archive": "pcsx2.tar.gz",
+      "example_source": "3rdparty/libjpeg/jcapimin.c"
+    },
+    {
+      "component": "zlib",
+      "source_archive": "pcsx2.tar.gz",
+      "example_source": "3rdparty/zlib/deflate.c"
+    },
+    {
+      "component": "xz",
+      "source_archive": "xz.tar.gz",
+      "example_source": "src/liblzma/common/common.c"
+    },
+    {
+      "component": "zstd",
+      "source_archive": "zstd.tar.gz",
+      "example_source": "lib/common/zstd_common.c"
+    }
+  ],
+  "notices": [
+    {
+      "component": "fmt",
+      "file": {
+        "path": "PCSX2/notices/fmt/LICENSE.rst",
+        "bytes": 1408,
+        "sha256": "825c9324e70f8c839c8ba910543dd4a7daee243b86ef960594c11381a19980b8"
+      },
+      "source_archive": "fmt.tar.gz",
+      "archive_member": "LICENSE.rst"
+    },
+    {
+      "component": "WIL",
+      "file": {
+        "path": "PCSX2/notices/wil/LICENSE",
+        "bytes": 1162,
+        "sha256": "27ebda9d51f0a56b7e281ccd8230a27236dcb51c05f64b07869ecf6e965d68b0"
+      },
+      "source_archive": "wil.tar.gz",
+      "archive_member": "LICENSE"
+    },
+    {
+      "component": "fast_float",
+      "file": {
+        "path": "PCSX2/notices/fast_float/LICENSE-APACHE",
+        "bytes": 10767,
+        "sha256": "097a889aa954d04e088b790b10a4014d6189561d0a6013935a73ce3d4ddaaf06"
+      },
+      "source_archive": "fast_float.tar.gz",
+      "archive_member": "LICENSE-APACHE"
+    },
+    {
+      "component": "fast_float",
+      "file": {
+        "path": "PCSX2/notices/fast_float/LICENSE-MIT",
+        "bytes": 1079,
+        "sha256": "e562f3f974ced7e69dd1db77b820b36bcf8f30377f1aa105723fba449c53c4e6"
+      },
+      "source_archive": "fast_float.tar.gz",
+      "archive_member": "LICENSE-MIT"
+    },
+    {
+      "component": "XZ Utils",
+      "file": {
+        "path": "PCSX2/notices/xz/COPYING",
+        "bytes": 2774,
+        "sha256": "c4f8e14fafe458d84808a4cd8b69f94673ebe2bf8fc992291629a69ac12218f8"
+      },
+      "source_archive": "xz.tar.gz",
+      "archive_member": "COPYING"
+    },
+    {
+      "component": "XZ Utils",
+      "file": {
+        "path": "PCSX2/notices/xz/COPYING.GPLv2",
+        "bytes": 18092,
+        "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+      },
+      "source_archive": "xz.tar.gz",
+      "archive_member": "COPYING.GPLv2"
+    },
+    {
+      "component": "XZ Utils",
+      "file": {
+        "path": "PCSX2/notices/xz/COPYING.GPLv3",
+        "bytes": 35147,
+        "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+      },
+      "source_archive": "xz.tar.gz",
+      "archive_member": "COPYING.GPLv3"
+    },
+    {
+      "component": "XZ Utils",
+      "file": {
+        "path": "PCSX2/notices/xz/COPYING.LGPLv2.1",
+        "bytes": 26530,
+        "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+      },
+      "source_archive": "xz.tar.gz",
+      "archive_member": "COPYING.LGPLv2.1"
+    },
+    {
+      "component": "Zstandard",
+      "file": {
+        "path": "PCSX2/notices/zstd/COPYING",
+        "bytes": 18091,
+        "sha256": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505"
+      },
+      "source_archive": "zstd.tar.gz",
+      "archive_member": "COPYING"
+    },
+    {
+      "component": "Zstandard",
+      "file": {
+        "path": "PCSX2/notices/zstd/LICENSE",
+        "bytes": 1530,
+        "sha256": "2c1a7fa704df8f3a606f6fc010b8b5aaebf403f3aeec339a12048f1ba7331a0b"
+      },
+      "source_archive": "zstd.tar.gz",
+      "archive_member": "LICENSE"
+    },
+    {
+      "component": "libpng",
+      "file": {
+        "path": "PCSX2/notices/libpng/LICENSE",
+        "bytes": 4197,
+        "sha256": "17581b508ab0c1b91807a67d0d0369ee826ba7bcb5224907d21c55c3225daae6"
+      },
+      "source_archive": "pcsx2.tar.gz",
+      "archive_member": "3rdparty/libpng/LICENSE"
+    },
+    {
+      "component": "Independent JPEG Group",
+      "file": {
+        "path": "PCSX2/notices/libjpeg/README",
+        "bytes": 15491,
+        "sha256": "78e5f6ba994f0877842f493de5da3ea47612cd9d0ab540fa65fe2405bb17d594"
+      },
+      "source_archive": "pcsx2.tar.gz",
+      "archive_member": "3rdparty/libjpeg/README"
+    },
+    {
+      "component": "zlib",
+      "file": {
+        "path": "PCSX2/notices/zlib/README",
+        "bytes": 5187,
+        "sha256": "7960b6b1cc63e619abb77acaea5427159605afee8c8b362664f4effc7d7f7d15"
+      },
+      "source_archive": "pcsx2.tar.gz",
+      "archive_member": "3rdparty/zlib/README"
+    },
+    {
+      "component": "Xbyak",
+      "file": {
+        "path": "PCSX2/notices/xbyak/COPYRIGHT",
+        "bytes": 3399,
+        "sha256": "f8ddc1b38c2ba3d472abe83d66bd5bad6206e9fe50ac33ea3872069056beb8e2"
+      },
+      "source_archive": "pcsx2.tar.gz",
+      "archive_member": "3rdparty/xbyak/xbyak/COPYRIGHT"
+    }
+  ]
+}

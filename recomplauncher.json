@@ -1,0 +1,20 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "datibrr/ae3-pc",
+  "system": {
+    "windows": {
+      "graphics": {
+        "d3d11": "11_0"
+      }
+    }
+  },
+  "start": {
+    "program": [
+      "Launch Ape Escape 3 PC.cmd"
+    ]
+  },
+  "saves": [
+    "{install}/local/game/profile/slot0.ps2"
+  ]
+}

@@ -1,0 +1,219 @@
+--- a/ae3_objects/EeScheduler/d00/worker_overlap2/EeScheduler.cpp
++++ b/ae3_objects/EeScheduler/d00/worker_overlap2/EeScheduler.cpp
+@@ -20,6 +20,7 @@
+ #include <algorithm>
+ #include <cassert>
+ #include <cstring>
++#include <cstdio>
+ #include <cstdlib>
+ #include <cstddef>
+ #include <iostream>
+@@ -3453,6 +3454,12 @@
+ 
+ void EeScheduler::processDueDeadlines()
+ {
++    static const bool boundHostCatchup = [] {
++        const auto *flag = std::getenv("PS2X_RESEARCH_PCM_PACED_VBLANK");
++        const auto *manual = std::getenv("PS2X_RESEARCH_MANUAL_VISIBLE_SESSION");
++        return ps2x::timing::kGuestPal50Hz && flag && std::strcmp(flag, "1") == 0
++            && manual && std::strcmp(manual, "1") == 0;
++    }();
+     for (;;)
+     {
+         std::vector<ScheduledEvent> due;
+@@ -3536,17 +3543,32 @@
+             if (scheduled.event.type == EeEventType::VBlankStart)
+             {
+                 reachedFieldBoundary = true;
++                auto hostBase = scheduled.hostDeadline;
++                if (boundHostCatchup)
++                {
++                    const auto now = std::chrono::steady_clock::now();
++                    const auto late = now - hostBase;
++                    if (late >= kVBlankPeriod * 2)
++                    {
++                        // This anchor is used only for host waits. Keep all
++                        // guest cycles and the intra-field event distances.
++                        hostBase = now - kVBlankPeriod;
++                        std::fprintf(stderr, "[spu2-pcm:pacing] field=%llu late_us=%lld\n",
++                            static_cast<unsigned long long>(m_vsyncTick + 1u),
++                            static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(late).count()));
++                    }
++                }
+                 if (ps2x::timing::kGuestPal50Hz && (m_runtime.memory().gs().smode2 & 1ull) != 0ull)
+                 {
+                     scheduleEvent(scheduled.deadlineCycle + kGsVSyncDelayCycles,
+-                                  scheduled.hostDeadline + kGsVSyncDelay,
++                                  hostBase + kGsVSyncDelay,
+                                   EeEvent{EeEventType::GsVSync, 0, m_vsyncTick + 1u});
+                 }
+                 scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
+-                              scheduled.hostDeadline + kVBlankDuration,
++                              hostBase + kVBlankDuration,
+                               EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
+                 scheduleEvent(scheduled.deadlineCycle + kVBlankPeriodCycles,
+-                              scheduled.hostDeadline + kVBlankPeriod,
++                              hostBase + kVBlankPeriod,
+                               EeEvent{EeEventType::VBlankStart, 0, 0});
+             }
+             processEvent(scheduled.event);
+--- a/ae3_objects/ps2_memory/d00/flusha/ps2_memory.cpp
++++ b/ae3_objects/ps2_memory/d00/flusha/ps2_memory.cpp
+@@ -3074,11 +3074,24 @@
+         const char* value = std::getenv("PS2X_RESEARCH_D1_FLUSHA");
+         return value != nullptr && std::string_view(value) == "1";
+     }();
++    static const bool traceFilmAdmission = [] {
++        const auto *flag = std::getenv("PS2X_RESEARCH_D1_FILM_ADMISSION");
++        return flag && std::string_view(flag) == "1";
++    }();
++    static const bool allowFilmContext2 = [] {
++        const auto *flag = std::getenv("PS2X_RESEARCH_D1_FILM_CONTEXT2");
++        return flag && std::string_view(flag) == "1";
++    }();
+     for (auto &p : m_pendingVif1Transfers)
+     {
+         ps2xResearchG4Observe(this, "vif_dma_delivery", 0u, p.srcAddr, p.qwc, p.fromScratchpad,
+                              p.chainData.data(), static_cast<uint32_t>(p.chainData.size()));
+         const uint64_t field = gs().vsyncTick.load(std::memory_order_relaxed);
++        const bool traceFilmField = traceFilmAdmission &&
++            ((field >= 600u && field < 1465u) || (field >= 3800u && field < 4230u));
++        const char *rejection = "precondition";
++        unsigned shapeReason = 0u;
++        d1_batch::GifRegisterRejection gifRejection{};
+         // This test admits only the Woods input and device state already checked.
+         if (d1_batch::windowEnabled(field) && !hadGif && !hadVif0 && m_pendingVif1Transfers.size() == 1u
+             && m_vif1Input.empty() && !m_vif1Processing && !m_vif1Waiting && !m_vif1DmaAwaitingCompletion
+@@ -3086,14 +3099,18 @@
+             && !m_gifArbiter->hasPending(GifPathId::Path1) && !m_gifArbiter->hasPending(GifPathId::Path2)
+             && !m_gifArbiter->hasPending(GifPathId::Path3))
+         {
++            rejection = "tail";
+             // The master-enable/hold check at the top of this function has passed.
+             const d1_batch::TailState state{vif1_regs.stat, vif1_regs.err, m_ioRegisters.at(0x10009000u),
+                                             true, true, true};
+             if (d1_batch::hasImmediateTail(state))
+             {
+-                const auto shape = d1_batch::inspect(p.chainData, (state.stat & d1_batch::kVifDbf) != 0u, d1MpgPreset, d1FlushaPreset);
++                const auto shape = d1_batch::inspect(p.chainData, (state.stat & d1_batch::kVifDbf) != 0u, d1MpgPreset, d1FlushaPreset, traceFilmField ? &gifRejection : nullptr, allowFilmContext2);
++                shapeReason = static_cast<unsigned>(shape.reject);
++                rejection = "shape";
+                 if (shape.reject == d1_batch::Reject::None)
+                 {
++                    rejection = "owner";
+                     if (d1_batch::tryOfferPrefix(*this, p.chainData, static_cast<uint32_t>(shape.prefixBytes),
+                                                  vif1_regs, shape.finalDbf, field))
+                     {
+@@ -3112,6 +3129,24 @@
+                 }
+             }
+         }
++        if (traceFilmField)
++        {
++            const unsigned paths = m_gifArbiter ?
++                unsigned(m_gifArbiter->hasPending(GifPathId::Path1)) |
++                (unsigned(m_gifArbiter->hasPending(GifPathId::Path2)) << 1u) |
++                (unsigned(m_gifArbiter->hasPending(GifPathId::Path3)) << 2u) : 0u;
++            std::fprintf(stderr,
++                "[d1-film-admission] field=%llu reason=%s shape=%u bytes=%zu qwc=%u "
++                "other_dma=%u n=%zu vif_busy=%u path3_masked=%u paths=%u stat=%08x err=%08x\n",
++                static_cast<unsigned long long>(field), rejection, shapeReason, p.chainData.size(), p.qwc,
++                unsigned(hadGif) | (unsigned(hadVif0) << 1u), m_pendingVif1Transfers.size(),
++                unsigned(!m_vif1Input.empty() || m_vif1Processing || m_vif1Waiting || m_vif1DmaAwaitingCompletion),
++                unsigned(m_path3Masked || !m_path3MaskedFifo.empty()), paths, vif1_regs.stat, vif1_regs.err);
++            if (shapeReason == unsigned(d1_batch::Reject::GifRegister))
++                std::fprintf(stderr, "[d1-film-register] field=%llu addr=%02x value=%016llx setup=%u armed=%u\n",
++                    static_cast<unsigned long long>(field), unsigned(gifRejection.address),
++                    static_cast<unsigned long long>(gifRejection.value), gifRejection.setup, unsigned(gifRejection.armed));
++        }
+         if (!p.chainData.empty())
+         {
+             processVIF1Data(p.chainData.data(), static_cast<uint32_t>(p.chainData.size()));
+--- a/ae3_objects/ps2_memory/d00/flusha/d1_batch_shape_flusha.h
++++ b/ae3_objects/ps2_memory/d00/flusha/d1_batch_shape_flusha.h
+@@ -43,11 +43,22 @@
+         }
+     }
+ 
++    struct GifRegisterRejection
++    {
++        uint8_t address = 0xffu;
++        uint64_t value = 0u;
++        uint32_t setup = 0u;
++        bool armed = false;
++    };
++
+     // PATH2 can place an IMAGE tag in one DIRECT and its entire payload in
+     // later DIRECTs. Track the outstanding quadwords through both cases.
+     class Path2Shape
+     {
+     public:
++        Path2Shape(GifRegisterRejection *rejection, bool allowContext2) noexcept
++            : m_rejection(rejection), m_allowContext2(allowContext2) {}
++
+         Reject consume(std::span<const uint8_t> bytes) noexcept
+         {
+             if (bytes.size() & 15u)
+@@ -102,7 +113,11 @@
+                             continue;
+                         const auto* pair = bytes.data() + entry * 16;
+                         const auto address = pair[8];
+-                        if (capturedDrawRegister(address))
++                        // These context-2 drawing registers have context-1
++                        // counterparts already admitted by the same worker.
++                        const bool context2State = address == 0x19u || address == 0x41u ||
++                            address == 0x48u || address == 0x4du || address == 0x4fu;
++                        if (capturedDrawRegister(address) || (m_allowContext2 && context2State))
+                             continue;
+                         // Allow only a fully described host-to-local upload.
+                         if (address >= 0x50 && address <= 0x52)
+@@ -110,12 +125,12 @@
+                         else if (address == 0x53)
+                         {
+                             if ((pair[0] & 3u) != 0 || m_setup != 7 || m_uploadArmed)
+-                                return Reject::GifRegister;
++                                return rejectRegister(pair);
+                             m_setup = 0;
+                             m_uploadArmed = true;
+                         }
+                         else
+-                            return Reject::GifRegister;
++                            return rejectRegister(pair);
+                     }
+                 }
+                 bytes = bytes.subspan(count * 16);
+@@ -130,6 +145,15 @@
+         }
+ 
+     private:
++        Reject rejectRegister(const uint8_t *pair) noexcept
++        {
++            if (m_rejection)
++                *m_rejection = {pair[8], read<uint64_t>(pair), m_setup, m_uploadArmed};
++            return Reject::GifRegister;
++        }
++
++        GifRegisterRejection *m_rejection;
++        bool m_allowContext2;
+         uint32_t m_pending = 0;
+         uint32_t m_nreg = 0;
+         uint32_t m_mode = 0;
+@@ -144,7 +168,8 @@
+     // allowMpg admits VIF1 MPG only for presets whose chains were compared with the serial path.
+     // allowFlusha admits only the exact FLUSHA word 0x13000000 after a complete PATH2 packet (EOP, nothing pending).
+     inline Admission inspect(std::span<const uint8_t> chain, bool initialDbf = false, bool allowMpg = false,
+-                             bool allowFlusha = false) noexcept
++                             bool allowFlusha = false,
++                             GifRegisterRejection *rejection = nullptr, bool allowContext2 = false) noexcept
+     {
+         constexpr size_t tailBytes = 32;
+         constexpr size_t maximumBytes = 8u * 1024u * 1024u;
+@@ -157,7 +182,7 @@
+             || std::any_of(tail + 8, tail + tailBytes, [](uint8_t byte) { return byte != 0; }))
+             return {Reject::Tail, 0};
+ 
+-        Path2Shape path2;
++        Path2Shape path2(rejection, allowContext2);
+         uint32_t cl = 0;
+         uint32_t wl = 0;
+         bool sawStart = false;

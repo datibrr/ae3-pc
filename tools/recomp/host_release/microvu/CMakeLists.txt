@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.25)
+project(ae3_microvu_support LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+
+set(UP "${PCSX2_ROOT}")
+set(sources "${UP}/pcsx2/VirtualMemory.cpp" "${UP}/common/Perf.cpp")
+foreach(name AlignedMalloc Assertions Console FileSystem General Misc Semaphore SmallString StringUtil Timer Error)
+  list(APPEND sources "${UP}/common/${name}.cpp")
+endforeach()
+foreach(name WinThreads WinHostSys WinMisc)
+  list(APPEND sources "${UP}/common/Windows/${name}.cpp")
+endforeach()
+file(GLOB emitter_sources "${UP}/common/emitter/*.cpp")
+list(FILTER emitter_sources EXCLUDE REGEX "LnxCpuDetect")
+list(APPEND sources ${emitter_sources} "${ENGINE}/config_storage.cpp" "${ENGINE}/stubs.cpp")
+list(LENGTH sources support_count)
+if(NOT support_count EQUAL 30)
+  message(FATAL_ERROR "Expected 29 shared support objects and the baseline stubs object")
+endif()
+
+add_subdirectory("${UP}/3rdparty/fmt/fmt" deps/fmt)
+add_library(ae3_microvu OBJECT ${sources})
+target_include_directories(ae3_microvu PRIVATE
+  "${UP}" "${UP}/pcsx2" "${UP}/pcsx2/x86" "${UP}/common" "${UP}/3rdparty/include"
+  "${UP}/3rdparty/wil/include" "${UP}/3rdparty/zlib" "${FAST_FLOAT}/include")
+target_compile_definitions(ae3_microvu PRIVATE UNICODE _UNICODE __SSE4_1__ _WIN32_WINNT=0x0A00 WINVER=0x0A00
+  WIN32_LEAN_AND_MEAN NOMINMAX NDEBUG _CRT_SECURE_NO_WARNINGS ae3_microvu_EXPORTS)
+target_compile_options(ae3_microvu PRIVATE /O2 /Gy /bigobj /utf-8 /arch:AVX2 /fp:precise /w)
+target_link_libraries(ae3_microvu PRIVATE fmt::fmt)

@@ -1,0 +1,14 @@
+{
+  "local_inputs": {
+    "code": {
+      "bytes": 4096,
+      "sha256": "b5d3a44a1aee876df9fb8f91ef54de8962cdc1efc1394a57678e6692a594259a"
+    }
+  },
+  "generated": {
+    "candidate/ps2_vu0_hot_blocks.inc": {
+      "bytes": 22490,
+      "sha256": "a817d1f7ef5afe334c514cdded8f13c19c5d8778738c74aa8f371cbce50c71b9"
+    }
+  }
+}

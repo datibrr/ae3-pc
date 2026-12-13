@@ -1,0 +1,308 @@
+--- a/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
++++ b/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
+@@ -3,6 +3,7 @@
+ #include "gs_transfer_binding.h"
+ #include "d1_worker_overlap.h"
+ #include "host_field_pause.h"
++#include "host_frame_aspect.h"
+ #include <chrono>
+ #include <cstdio>
+ #include "../../d11/ps2_vu1_gif_owner.cpp"
+@@ -1781,9 +1782,12 @@
+ static constexpr int HOST_WINDOW_WIDTH = FB_WIDTH;
+ static constexpr int HOST_WINDOW_HEIGHT = FB_WIDTH * 3 / 4; // 640x480: PS2 output is shown as 4:3
+ #endif
+-// Host presentation only: the guest PCRTC image (e.g. 512x512 PAL) is stretched into a centered
+-// 4:3 rectangle like on a TV. Guest buffers and research captures stay unscaled.
++// Guest buffers and research captures stay unscaled. These are host display ratios.
+ static constexpr float HOST_DISPLAY_ASPECT = 4.0f / 3.0f;
++static constexpr float HOST_WIDE_ASPECT = 16.0f / 9.0f;
++static constexpr uint32_t AE3_PAL_ELF_CRC32 = 0x32d75018u;
++static constexpr uint32_t AE3_PAL_WIDE_OPTION_ADDRESS = 0x0064a188u;
++static constexpr uint32_t AE3_PAL_DISPLAY_REFRESH_ADDRESS = 0x00740294u;
+ // The D3D11 bridge only publishes RGBA8 surfaces through this same bound.
+ static constexpr uint32_t MAX_HOST_FRAME_DIMENSION = 4096;
+ 
+@@ -2432,6 +2436,7 @@
+     };
+ 
+     thread_local ResearchFrameCheckpoints *s_vblankFrameCheckpoints = nullptr;
++    thread_local ae3::host::FrameAspectHistory *s_frameAspectHistory = nullptr;
+ 
+     void exportResearchFrame(PS2Runtime &runtime, bool guestThreadFailed,
+                              const std::filesystem::path *parkRequest = nullptr) noexcept
+@@ -2795,8 +2800,8 @@
+     }
+ }
+ 
+-static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint32_t &outHeight,
+-                        ResearchFrameCheckpoints *checkpoints)
++static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint32_t &outHeight, float &outAspect,
++                        const ae3::host::FrameAspectHistory *aspectHistory, ResearchFrameCheckpoints *checkpoints)
+ {
+     static uint32_t s_lastDisplayFbp = std::numeric_limits<uint32_t>::max();
+     static uint32_t s_lastSourceFbp = std::numeric_limits<uint32_t>::max();
+@@ -2835,6 +2840,7 @@
+         UnloadImage(blank);
+         outWidth = FB_WIDTH;
+         outHeight = DEFAULT_DISPLAY_HEIGHT;
++        outAspect = HOST_DISPLAY_ASPECT;
+         s_lastWidth = outWidth;
+         s_lastHeight = outHeight;
+         return;
+@@ -2845,6 +2851,22 @@
+         std::cerr << "Invalid host GS frame dimensions or RGBA byte count\n";
+         rt->requestStop();
+         return;
++    }
++
++    const auto provenance = checkpoints || aspectHistory ? gs_presentation_provenance::copiedFor(&rt->gs()) :
++                                                           gs_presentation_provenance::Token{};
++    auto aspect = ae3::host::FrameAspect::Standard;
++    if (aspectHistory)
++    {
++        const uint64_t guestField = rt->memory().gs().vsyncTick.load(std::memory_order_acquire);
++        aspect = aspectHistory->forCopiedFrame(provenance.valid ? provenance.requestTick : 0u, guestField);
++        if (aspect == ae3::host::FrameAspect::Hold)
++        {
++            if (checkpoints)
++                checkpoints->observe(provenance, currentTick, s_scratch,
++                                     width, height, displayFbp, sourceFbp, usedPreferredDisplaySource);
++            return;
++        }
+     }
+     if (width > static_cast<uint32_t>(tex.width) || height > static_cast<uint32_t>(tex.height))
+     {
+@@ -2864,7 +2886,7 @@
+     }
+ 
+     if (checkpoints)
+-        checkpoints->observe(gs_presentation_provenance::copiedFor(&rt->gs()), currentTick, s_scratch,
++        checkpoints->observe(provenance, currentTick, s_scratch,
+                              width, height, displayFbp, sourceFbp, usedPreferredDisplaySource);
+ 
+     PS2_IF_AGRESSIVE_LOGS({
+@@ -2908,6 +2930,7 @@
+     }
+     outWidth = width;
+     outHeight = height;
++    outAspect = aspect == ae3::host::FrameAspect::Wide ? HOST_WIDE_ASPECT : HOST_DISPLAY_ASPECT;
+ }
+ 
+ 
+@@ -2975,6 +2998,18 @@
+ 
+ void PS2Runtime::observeResearchVBlank(uint64_t tick)
+ {
++    if (s_frameAspectHistory)
++    {
++        // The same EE field boundary that requested the scanout still owns RAM.
++        const uint8_t *rdram = m_memory.getRDRAM();
++        if (rdram)
++        {
++            uint32_t wide = 0u, refresh = 0u;
++            std::memcpy(&wide, rdram + AE3_PAL_WIDE_OPTION_ADDRESS, sizeof(wide));
++            std::memcpy(&refresh, rdram + AE3_PAL_DISPLAY_REFRESH_ADDRESS, sizeof(refresh));
++            s_frameAspectHistory->observe(tick, wide, refresh);
++        }
++    }
+     if (s_vblankFrameCheckpoints)
+         s_vblankFrameCheckpoints->captureAtVBlank(m_gs, tick);
+     if (!m_researchTempoSession)
+@@ -5688,6 +5723,11 @@
+ 
+     ps2xResearchVuBoundaryConfigure(this);
+ 
++    uint32_t elfCrc32 = 0u;
++    const auto &elfPath = getIoPaths().elfPath;
++    const bool followGuestAspect = ps2x::timing::kGuestPal50Hz && elfPath.filename() == "SCES_536.42" &&
++                                 computeFileCrc32(elfPath.string(), elfCrc32) && elfCrc32 == AE3_PAL_ELF_CRC32;
++    ae3::host::FrameAspectHistory frameAspectHistory;
+     ae3::host::FieldPause fieldPause;
+     bool hostSettingsEnabled = false;
+     bool settingsOpen = false;
+@@ -5725,6 +5765,7 @@
+                            {
+         ThreadNaming::SetCurrentThreadName("GameThread");
+         s_vblankFrameCheckpoints = captureAtVBlank ? &frameCheckpoints : nullptr;
++        s_frameAspectHistory = followGuestAspect ? &frameAspectHistory : nullptr;
+         ps2xResearchVuBoundaryExecutorBegin(this);
+         try
+         {
+@@ -5789,6 +5830,9 @@
+         gameThreadFinished.store(true, std::memory_order_release); });
+ 
+     uint64_t tick = 0;
++    uint32_t presentWidth = FB_WIDTH;
++    uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
++    float presentAspect = HOST_DISPLAY_ASPECT;
+     while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
+     {
+         PS2_IF_AGRESSIVE_LOGS({
+@@ -5823,9 +5867,8 @@
+ 
+             }
+         });
+-        uint32_t presentWidth = FB_WIDTH;
+-        uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
+-        UploadFrame(frameTex, this, presentWidth, presentHeight,
++        UploadFrame(frameTex, this, presentWidth, presentHeight, presentAspect,
++                    followGuestAspect ? &frameAspectHistory : nullptr,
+                     captureAtVBlank ? nullptr : &frameCheckpoints);
+ 
+         BeginDrawing();
+@@ -5834,8 +5877,8 @@
+         const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
+         const float screenWidth = static_cast<float>(GetScreenWidth());
+         const float screenHeight = static_cast<float>(GetScreenHeight());
+-        const float dstWidth = std::min(screenWidth, screenHeight * HOST_DISPLAY_ASPECT);
+-        const float dstHeight = dstWidth / HOST_DISPLAY_ASPECT;
++        const float dstWidth = std::min(screenWidth, screenHeight * presentAspect);
++        const float dstHeight = dstWidth / presentAspect;
+         const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
+         const Rectangle dstRect{
+             (screenWidth - dstWidth) * 0.5f,
+@@ -5873,43 +5916,59 @@
+ #if defined(_WIN32)
+         if (IsWindowFocused() && !IsWindowState(FLAG_WINDOW_HIDDEN))
+         {
+-            bool toggleDisplay = IsKeyPressed(KEY_F11);
++            bool toggleDisplay = !hostSettingsEnabled && IsKeyPressed(KEY_F11);
+             if (hostSettingsEnabled)
+             {
+-                bool escapePressed = false;
+-                // Read the press queue so a down/up pair in one poll still opens the dialog.
++                const auto activateSelection = [&]
++                {
++                    if (settingsSelection == 0)
++                    {
++                        settingsOpen = false;
++                        settingsPad.holdUntilRelease();
++                    }
++                    else
++                        toggleDisplay = !toggleDisplay;
++                };
++
++                // Raylib queues each press, even when its release follows in this poll.
+                 for (int key = GetKeyPressed(); key != 0; key = GetKeyPressed())
+-                    escapePressed = escapePressed || key == KEY_ESCAPE;
+-
+-                if (escapePressed)
+                 {
+-                    settingsOpen = !settingsOpen;
+-                    settingsSelection = 0;
++                    switch (key)
++                    {
++                    case KEY_ESCAPE:
++                        settingsOpen = !settingsOpen;
++                        if (!settingsOpen)
++                            settingsPad.holdUntilRelease();
++                        settingsSelection = 0;
++                        break;
++                    case KEY_UP:
++                    case KEY_DOWN:
++                        if (settingsOpen)
++                            settingsSelection = 1 - settingsSelection;
++                        break;
++                    case KEY_ENTER:
++                        if (settingsOpen)
++                            activateSelection();
++                        break;
++                    case KEY_F11:
++                        toggleDisplay = !toggleDisplay;
++                        break;
++                    default:
++                        break;
++                    }
+                 }
+-                else if (settingsOpen)
++                if (wasSettingsOpen && settingsOpen && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+                 {
+-                    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_DOWN))
+-                        settingsSelection = 1 - settingsSelection;
+-
+-                    bool activate = IsKeyPressed(KEY_ENTER);
+-                    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
++                    for (int button = 0; button < 2; ++button)
+                     {
+-                        for (int button = 0; button < 2; ++button)
++                        if (CheckCollisionPointRec(GetMousePosition(), settingsButtons[button]))
+                         {
+-                            if (CheckCollisionPointRec(GetMousePosition(), settingsButtons[button]))
+-                            {
+-                                settingsSelection = button;
+-                                activate = true;
+-                            }
++                            settingsSelection = button;
++                            activateSelection();
++                            break;
+                         }
+                     }
+-                    if (activate && settingsSelection == 0)
+-                        settingsOpen = false;
+-                    if (activate && settingsSelection == 1)
+-                        toggleDisplay = true;
+                 }
+-                if (wasSettingsOpen && !settingsOpen)
+-                    settingsPad.holdUntilRelease();
+             }
+             if (toggleDisplay)
+                 ToggleBorderlessWindowed();
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host_frame_aspect.h
+@@ -0,0 +1,55 @@
++#pragma once
++
++#include <array>
++#include <atomic>
++#include <cstdint>
++#include <limits>
++
++namespace ae3::host
++{
++enum class FrameAspect { Standard, Wide, Hold };
++
++// One EE/VBlank writer and one display reader. A slot carries both the field
++// and its mode in a single word, so a wrapped slot cannot match a late frame.
++class FrameAspectHistory
++{
++public:
++    void observe(uint64_t field, uint32_t wide, uint32_t refresh) noexcept
++    {
++        if (field == 0u || field > (std::numeric_limits<uint64_t>::max() >> 2u))
++            return;
++        uint64_t mode = Unknown;
++        if (wide <= 1u && refresh <= 3u)
++            mode = refresh != 0u ? Refreshing : wide != 0u ? Widescreen : Standard;
++        m_samples[field % m_samples.size()].store((field << 2u) | mode, std::memory_order_release);
++        m_latest.store(field, std::memory_order_release);
++    }
++
++    [[nodiscard]] FrameAspect forCopiedFrame(uint64_t requested, uint64_t guestField) const noexcept
++    {
++        if (requested == 0u || requested > guestField)
++            return FrameAspect::Standard;
++        // A synchronous GS latch can become visible just before the EE hook.
++        if (requested == guestField && requested > m_latest.load(std::memory_order_acquire))
++            return FrameAspect::Hold;
++        const uint64_t sample = m_samples[requested % m_samples.size()].load(std::memory_order_acquire);
++        if ((sample >> 2u) != requested)
++            return FrameAspect::Standard;
++
++        switch (sample & 3u)
++        {
++        case Widescreen: return FrameAspect::Wide;
++        case Refreshing: return FrameAspect::Hold;
++        default: return FrameAspect::Standard;
++        }
++    }
++
++private:
++    static constexpr uint64_t Unknown = 0u;
++    static constexpr uint64_t Standard = 1u;
++    static constexpr uint64_t Widescreen = 2u;
++    static constexpr uint64_t Refreshing = 3u;
++    std::array<std::atomic<uint64_t>, 64> m_samples{};
++    std::atomic<uint64_t> m_latest{0u};
++};
++}

@@ -1,0 +1,27 @@
+--- a/ps2xRecomp/src/lib/function_emitter.cpp
++++ b/ps2xRecomp/src/lib/function_emitter.cpp
+@@ -83,6 +83,13 @@
+         });
+         if (needsVuFmacHelper)
+             ss << "void Ps2Vu0Fmac(R5900Context*, uint32_t);\n\n";
++
++        const bool needsVuRsqrtHelper = std::any_of(instructions.begin(), instructions.end(), [](const Instruction &inst)
++        {
++            return (inst.raw & 0xFE0007FFu) == 0x4A0003BEu;
++        });
++        if (needsVuRsqrtHelper)
++            ss << "void Ps2Vu0Rsqrt(R5900Context*, uint32_t);\n\n";
+ 
+         CodeGenerator::AnalysisResult analysisResult = cg.collectInternalBranchTargets(function, instructions);
+         analysisResult.entryPoints.insert(function.start);
+--- a/ps2xRecomp/src/lib/vu_translator.cpp
++++ b/ps2xRecomp/src/lib/vu_translator.cpp
+@@ -22,6 +22,8 @@
+         // so loads, address updates and other instruction effects still run.
+         if (codegen::vuWritesRegularMacFlags(inst.raw))
+             return fmt::format("Ps2Vu0Fmac(ctx, 0x{:08X}u);", inst.raw);
++        if ((inst.raw & 0xFE0007FFu) == 0x4A0003BEu)
++            return fmt::format("Ps2Vu0Rsqrt(ctx, 0x{:08X}u);", inst.raw);
+         return "{ __m128 vu0_discard = _mm_setzero_ps(); " + translateImpl(inst) + "\n}";
+     }
+ 

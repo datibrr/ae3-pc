@@ -1,0 +1,40 @@
+--- a/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
++++ b/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
+@@ -3361,6 +3361,8 @@
+             outHeight = s_lastHeight;
+             return;
+         }
++        // A placeholder cannot be a source for the next interpolated pair.
++        generator.valid = generator.pair = false;
+         Image blank = GenImageColor(tex.width, tex.height, MAGENTA);
+         UpdateTexture(tex, blank.data);
+         UnloadImage(blank);
+@@ -6710,9 +6712,27 @@
+                             activateSelection();
+                         break;
+                     case KEY_F10:
+-                        if (launcherUi)
++                    {
++                        if (!launcherUi)
++                            break;
++                        bool gameOwnsKey = false;
++#if defined(AE3_HOST_GLFW_PAD_PROBE)
++                        if (inputBindings)
++                        {
++                            for (int binding = 0; binding < ae3::host::InputBindings::KeyboardCount; ++binding)
++                            {
++                                if (inputBindings->keyboard(binding) == KEY_F10)
++                                {
++                                    gameOwnsKey = true;
++                                    break;
++                                }
++                            }
++                        }
++#endif
++                        if (!gameOwnsKey)
+                             generator.toggleStats();
+                         break;
++                    }
+                     case KEY_F11:
+                         toggleDisplay = !toggleDisplay;
+                         break;

@@ -1,0 +1,584 @@
+{
+ "schema": 1,
+ "archives": {
+  "raylib": {
+   "file": "raylib.zip",
+   "bytes": 42858100,
+   "sha256": "aacb13c34e996e86267223f64f8631ed0b408e9b5dc234d8a844d7a5a97a26dc",
+   "url": "https://codeload.github.com/raysan5/raylib/zip/c1ab645ca298a2801097931d1079b10ff7eb9df8",
+   "repository": "raysan5/raylib",
+   "tag": "5.5",
+   "commit": "c1ab645ca298a2801097931d1079b10ff7eb9df8"
+  },
+  "imgui": {
+   "file": "imgui.zip",
+   "bytes": 2436507,
+   "sha256": "a6e8f4275fe3767245d9a906d6d04d3a12079d27a402967c7459a46fb670afb9",
+   "url": "https://codeload.github.com/ocornut/imgui/zip/b1bcb12a624af7509894c8e77dd47416997777fa",
+   "repository": "ocornut/imgui",
+   "tag": "v1.92.7-docking",
+   "commit": "b1bcb12a624af7509894c8e77dd47416997777fa"
+  },
+  "rlimgui": {
+   "file": "rlimgui.zip",
+   "bytes": 3419236,
+   "sha256": "e02ce403c2f9f1b24a1bff678fc93144b9ff61b9dea9599cd3445910b137c970",
+   "url": "https://codeload.github.com/raylib-extras/rlImGui/zip/118221c8a532501a3c2c236b62950877cbefc2b4",
+   "repository": "raylib-extras/rlImGui",
+   "tag": "Raylib_5_5",
+   "commit": "118221c8a532501a3c2c236b62950877cbefc2b4"
+  },
+  "ffmpeg": {
+   "file": "ffmpeg.zip",
+   "bytes": 35240955,
+   "sha256": "b985887dbca8c0a9a4c47f9d2bac7ec3ab994335b1b7fe7000bdb1dcd772ac68",
+   "url": "https://github.com/System233/ffmpeg-msvc-prebuilt/releases/download/n7.1-241205/ffmpeg-n7.1-241205-lgpl-amd64-shared.zip",
+   "repository": "System233/ffmpeg-msvc-prebuilt",
+   "tag": "n7.1-241205",
+   "commit": null,
+   "release_asset_id": 211200471,
+   "published_at": "2024-12-05T06:21:52Z",
+   "published_digest": null,
+   "variant": "lgpl-amd64-shared (laut Assetname)"
+  }
+ },
+ "licenses": {
+  "raylib": "zlib",
+  "imgui": "MIT",
+  "rlimgui": "zlib",
+  "ffmpeg": "LGPL-Variante laut Assetname; im Archiv liegt nur licenses/SDL2/LICENSE.txt, kein FFmpeg-LGPL-Text und keine Texte f\u00c3\u00bcr brotli, freetype, harfbuzz, jxl, OpenEXR/Imath, libwebp, zlib"
+ },
+ "members": [
+  {
+   "component": "ffmpeg",
+   "member": "include/libavcodec/avcodec.h",
+   "role": "header",
+   "bytes": 118114,
+   "sha256": "6552ee6525010cb688be94e57a32a6fb4ac890440f68373ba828ada9fbea85f3"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavcodec/codec.h",
+   "role": "header",
+   "bytes": 13696,
+   "sha256": "f80e547e20d44f2534de0f3ee337a0eb8c18261b8f10d8ab3aa583b0a2ac3242"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavcodec/codec_desc.h",
+   "role": "header",
+   "bytes": 4108,
+   "sha256": "b836c8af3ec2136b94af1752cd93a05e685a69a4a0f697764cd8184cfec4a87e"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavcodec/codec_id.h",
+   "role": "header",
+   "bytes": 18723,
+   "sha256": "d627c21f51ef6f13fe37a62f5067438ba23104a77f9945d4dd7c259137d104eb"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavcodec/codec_par.h",
+   "role": "header",
+   "bytes": 7975,
+   "sha256": "3ac52f51d672f1cd9ba48cebcc801367b8118e66542a1ad5a826440b07df375d"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavcodec/defs.h",
+   "role": "header",
+   "bytes": 12787,
+   "sha256": "f3a396c94269f5adc775898b18e2bfee77c0375c81cd24242b0b301e5a83c74e"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavcodec/packet.h",
+   "role": "header",
+   "bytes": 30912,
+   "sha256": "635212e8251a374160ea3bbf95e99abafd56add471c3f633def1b7409fb4761f"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavcodec/version.h",
+   "role": "header",
+   "bytes": 1664,
+   "sha256": "9eafac3c3bd920241af8a41b38547ea314c9927d3472dbe272bf8cd88defbfde"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavcodec/version_major.h",
+   "role": "header",
+   "bytes": 2150,
+   "sha256": "80af78819dd19bde349b94c05ce401c2335add8ee004ef43eb9e6e41ea32c084"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/attributes.h",
+   "role": "header",
+   "bytes": 5023,
+   "sha256": "a3d86a8d7d5d956d83f0784a1e362360d4f0e1ddda71e5f612671441e2b6bcbb"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/avconfig.h",
+   "role": "header",
+   "bytes": 180,
+   "sha256": "975611ad5eba15212d9e1d5fca9d4fdf0daec6d2269b2fcab8e29af8667164bc"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/avutil.h",
+   "role": "header",
+   "bytes": 9857,
+   "sha256": "83d8411b20bb81bf90306836e5bfaca85e8e04d898f0ade1f1f070619839d00d"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/buffer.h",
+   "role": "header",
+   "bytes": 12320,
+   "sha256": "87c53bb3206ef27d72089317714ddcd6c37c29769f4ed69a6a5e6e6f05c590ea"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/channel_layout.h",
+   "role": "header",
+   "bytes": 34138,
+   "sha256": "4643f20084ffd6dc996f630fbde9fd922b7b060334a6ef09e1194c5f6d508203"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/common.h",
+   "role": "header",
+   "bytes": 18152,
+   "sha256": "3c0187603da466e2a21369425b65c79e29b09405ac3037e1f005dd302fddbcd5"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/dict.h",
+   "role": "header",
+   "bytes": 9615,
+   "sha256": "d054920376100f032434d0ffe0d651c283378f31d8ed3251a4074b26f778f51f"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/error.h",
+   "role": "header",
+   "bytes": 5684,
+   "sha256": "adc7d58271e93ef905f13374482cf646e38b981e5cf9a971aee5497b980d24af"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/frame.h",
+   "role": "header",
+   "bytes": 42756,
+   "sha256": "6e3f67a9a37ab9702ed44d3d59dc6d0f56d7372666e7b3a06ceeeaf4b76e5deb"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/hwcontext.h",
+   "role": "header",
+   "bytes": 24677,
+   "sha256": "c34a0687e2b0b3375bc29eae6e2060eae268c09bbddef2fbc79ec1eaa5c2bed1"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/intfloat.h",
+   "role": "header",
+   "bytes": 1803,
+   "sha256": "fa66cb239d1ff5a9b76741667af0fcf517b5fa9364c6687a204493f3d7a3a732"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/log.h",
+   "role": "header",
+   "bytes": 13153,
+   "sha256": "18f732cba75aba3494dd98757e1473d3c32e5a047dabd40b306d628f6c35d6e4"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/macros.h",
+   "role": "header",
+   "bytes": 2384,
+   "sha256": "009eaffcf131d1c3f74e7399bafd851104c060cab13fb37abc845e3b977d5bd4"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/mathematics.h",
+   "role": "header",
+   "bytes": 9863,
+   "sha256": "28c21dbdf0811b8b8b5a2fb8c7533b1cfcdd274091fd79393e382f534903f92a"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/mem.h",
+   "role": "header",
+   "bytes": 21064,
+   "sha256": "3a0b19e555127b2b64ce94c4f9567bca37c23137a155b2a7fef109a915565a9e"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/pixfmt.h",
+   "role": "header",
+   "bytes": 42707,
+   "sha256": "fb566ff7e73ae2f4ceca6ae03f8136db461feddada476762f33bc4aeac7b221b"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/rational.h",
+   "role": "header",
+   "bytes": 6511,
+   "sha256": "63ed4eda6628f27569fe4254c48d3593d7733f68df02b82829952fe46fb4574b"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/samplefmt.h",
+   "role": "header",
+   "bytes": 10570,
+   "sha256": "a6c701daba3681ebfc16138acbed4e20285c1ea29161630e78fc0af024fca719"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libavutil/version.h",
+   "role": "header",
+   "bytes": 4672,
+   "sha256": "6db9662b0b344636d1a6b7686cd6b56e3ed18cc74167452d0dcca870f9654ddd"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libswscale/swscale.h",
+   "role": "header",
+   "bytes": 17388,
+   "sha256": "28c7d4e935190f35d49893df82a6c50a649d98a499ba60138e647e9dc2c29115"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libswscale/version.h",
+   "role": "header",
+   "bytes": 1633,
+   "sha256": "c4431aca212e63b6f23fbdbba9b30f996c0367d35dfde5964bf13235f67eee38"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "include/libswscale/version_major.h",
+   "role": "header",
+   "bytes": 1210,
+   "sha256": "f5da6c2d417779998f538ebed340ffcbc10c5086fd55325cd0cad30b0a2bd12e"
+  },
+  {
+   "component": "raylib",
+   "member": "raylib-c1ab645ca298a2801097931d1079b10ff7eb9df8/src/external/glfw/include/GLFW/glfw3.h",
+   "role": "header",
+   "bytes": 241826,
+   "sha256": "aa370985f6b493bbe0358a36ab49f5780a6397c0209c6d98a62143dea595b73c"
+  },
+  {
+   "component": "raylib",
+   "member": "raylib-c1ab645ca298a2801097931d1079b10ff7eb9df8/src/raylib.h",
+   "role": "header",
+   "bytes": 130625,
+   "sha256": "afb287ecd313de61e0000921375190b7e1cc35cd381ad6caf914489473a3c871"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/Iex-3_3.dll",
+   "role": "runtime_dll",
+   "bytes": 396288,
+   "sha256": "6512bf5a3f48cbb4ba0342ec5db4bbfadda8fab25d0bd237e9ed5a5a3fa57be4"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/IlmThread-3_3.dll",
+   "role": "runtime_dll",
+   "bytes": 207872,
+   "sha256": "e292b48f9d713bbed01eb541f24b8b141aaa71aa97f8bbbbefb69106f7a1c50a"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/Imath-3_1.dll",
+   "role": "runtime_dll",
+   "bytes": 583680,
+   "sha256": "fc6bcba9bc556618426d8c5153a004848047ecb0cfb0ebd8a1a437499dc63af7"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/OpenEXR-3_3.dll",
+   "role": "runtime_dll",
+   "bytes": 1297920,
+   "sha256": "6ae1caaa727e5567ca17a8d2b11a6d785bf7d657e4cbcb5f66fad469fc33ca6d"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/OpenEXRCore-3_3.dll",
+   "role": "runtime_dll",
+   "bytes": 2429952,
+   "sha256": "c03e93fedcbf4ff9ddd1848af85d484062bb7ffb11a26789ecf2708ce4859149"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/OpenEXRUtil-3_3.dll",
+   "role": "runtime_dll",
+   "bytes": 376320,
+   "sha256": "8ea337b977ec93927c14e5b24f26063c3fe7e0634349bfcd80230efc3e2634b5"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/SDL2.dll",
+   "role": "runtime_dll",
+   "bytes": 1807360,
+   "sha256": "9b8563455c87aafedbe57b2bec4ab5406d5d6b46120d9d978d17fb69a16664d1"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/avcodec-61.dll",
+   "role": "runtime_dll",
+   "bytes": 18477056,
+   "sha256": "b8acfed8d1103fa0ca02208978471526251d41fa9874517751ab30a52601f3a7"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/avdevice-61.dll",
+   "role": "runtime_dll",
+   "bytes": 931328,
+   "sha256": "5fe10665a04a1ab379f8ac27f40f6b0d896dda6b22a3599ab3115ad73893ea10"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/avfilter-10.dll",
+   "role": "runtime_dll",
+   "bytes": 7047680,
+   "sha256": "a4d54278ce76e8fb6aa34b40a06bf2bca6b581cba059f2eca54593ab1430959b"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/avformat-61.dll",
+   "role": "runtime_dll",
+   "bytes": 4228096,
+   "sha256": "aa8b5921966070236da75bef4ef6c49b0b607951e1f00a59a6b0d42fb93626d5"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/avutil-59.dll",
+   "role": "runtime_dll",
+   "bytes": 2211328,
+   "sha256": "e2d999efc3fe848ae2944aa7f2983c36336fab3a3565d3e05c47a35b3e51a448"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/brotlicommon.dll",
+   "role": "runtime_dll",
+   "bytes": 237056,
+   "sha256": "f0e8adfa650100adeaa0ab87e400b9b9129bc2dd5f8dbbf5cf35c262b41b90cf"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/brotlidec.dll",
+   "role": "runtime_dll",
+   "bytes": 144896,
+   "sha256": "725574a176cebd7ca6c67402d57b85cdb4ed92e53392314bb3c7ff8e9a5a219e"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/brotlienc.dll",
+   "role": "runtime_dll",
+   "bytes": 3454976,
+   "sha256": "17461073f27ca26133e0fda9ec3808fef77258c113eb9be6dbfccd58ff0a0d41"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/freetype.dll",
+   "role": "runtime_dll",
+   "bytes": 796672,
+   "sha256": "85f8c4c7a5a40d9b07b8ae9e1c62fab9d31140129e1614aa46e339af32d18dab"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/harfbuzz.dll",
+   "role": "runtime_dll",
+   "bytes": 1252864,
+   "sha256": "862c7e060900d2ef6a5e9b49a3fd98b9aff804a6f86d4274ebc59df9ffe89136"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/jxl.dll",
+   "role": "runtime_dll",
+   "bytes": 2909184,
+   "sha256": "30ca8b2bd211f5602702c37c1443971e9ef23921f9bd750e547b9078e9abe730"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/jxl_cms.dll",
+   "role": "runtime_dll",
+   "bytes": 306688,
+   "sha256": "39f04faf9e753bb325402a3504a95bcd1fb669da037eefb67b68b2a13ef027dd"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/jxl_threads.dll",
+   "role": "runtime_dll",
+   "bytes": 139264,
+   "sha256": "b1c3bddeedc3b4a0e741e8f8712bf24bb6f1c60e21589be86e18b444f951890b"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/libsharpyuv.dll",
+   "role": "runtime_dll",
+   "bytes": 142848,
+   "sha256": "3132d7c897cd6d3980779b762a4e4876ed5062dfc4bbe64297ba5b9ac5d4e4c2"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/libwebp.dll",
+   "role": "runtime_dll",
+   "bytes": 488448,
+   "sha256": "45614a8a22d37e9211f1a4508107366f8f7f795f06423fba014ad1e18c003f4d"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/libwebpdecoder.dll",
+   "role": "runtime_dll",
+   "bytes": 257536,
+   "sha256": "336f395f5c36734ac1ae5c13d53c74c9eb4ba6275720b526efef4dbd6f706aa1"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/libwebpdemux.dll",
+   "role": "runtime_dll",
+   "bytes": 115200,
+   "sha256": "3347b67b866fe56453bfe6af1d9632f88f04a36cb4d4a6deb64cf564a7e10b26"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/libwebpmux.dll",
+   "role": "runtime_dll",
+   "bytes": 183296,
+   "sha256": "c3e3102481939a606afe4f7cf21556f90721e9341cb2c3184f75cd64901a44b5"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/swresample-5.dll",
+   "role": "runtime_dll",
+   "bytes": 807936,
+   "sha256": "5bbfe1435877ad21bd78fdfc7749c417505b5cf32cb21566570a5938d926a2ae"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/swscale-8.dll",
+   "role": "runtime_dll",
+   "bytes": 1547776,
+   "sha256": "fb5761990f7d0fd69f34e8d3838336618a44298aaa707a233c0d09569f5eb67b"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/zlib1.dll",
+   "role": "runtime_dll",
+   "bytes": 223744,
+   "sha256": "4c69bd559e636b9ddf7710c4b869ee239ab6fd9d789f6726a7abc228e6c4cbab"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/avcodec.lib",
+   "role": "import_lib",
+   "bytes": 40496,
+   "sha256": "9284e8f29c7adaebbe46c5ec4c4c75616bd6d1f2945864e9fad73b61e8aab0cb"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/avformat.lib",
+   "role": "import_lib",
+   "bytes": 36542,
+   "sha256": "5b7872f4c9a9436c6fe4f37ea1a97e2f55eccb43ef691a9f7e9e95454cf57525"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/avutil.lib",
+   "role": "import_lib",
+   "bytes": 134264,
+   "sha256": "6407c01f6d54ff1fe05e1f14e0969966cb5e7f5f5efe3a01ee40f350294ecf60"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/swresample.lib",
+   "role": "import_lib",
+   "bytes": 6432,
+   "sha256": "4e50d5bb4cdcef9e00a64285b256351b409a919c6ea6a2318ae95111f941cfaf"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "bin/swscale.lib",
+   "role": "import_lib",
+   "bytes": 8308,
+   "sha256": "29a5ee898809c31341c04908c560365debba027508f6fef43c961a3c01cb8446"
+  },
+  {
+   "component": "ffmpeg",
+   "member": "licenses/SDL2/LICENSE.txt",
+   "role": "license",
+   "bytes": 902,
+   "sha256": "70346efb24a6550150129898440401410c562c86e672f51d4d8c5f10aeaa6d2e"
+  },
+  {
+   "component": "raylib",
+   "member": "raylib-c1ab645ca298a2801097931d1079b10ff7eb9df8/LICENSE",
+   "role": "license",
+   "bytes": 877,
+   "sha256": "355bdd50936805f62f091da289f7ba467ea0711586a464ad755dcc73dcfb52a8"
+  },
+  {
+   "component": "imgui",
+   "member": "imgui-b1bcb12a624af7509894c8e77dd47416997777fa/LICENSE.txt",
+   "role": "license",
+   "bytes": 1083,
+   "sha256": "173506a2d6f7fb67990d257fb2507f188690eca39060c39469ae7bef43aae2a3"
+  },
+  {
+   "component": "rlimgui",
+   "member": "rlImGui-118221c8a532501a3c2c236b62950877cbefc2b4/LICENSE",
+   "role": "license",
+   "bytes": 863,
+   "sha256": "97af25a1f999562e5ee43881a8ab7b02f3bee72b0f61c1747089d789d305e404"
+  },
+  {
+   "component": "imgui",
+   "member": "imgui-b1bcb12a624af7509894c8e77dd47416997777fa/imconfig.h",
+   "role": "header",
+   "bytes": 12173,
+   "sha256": "1353bfa59da16eec481723fd4e5d910356f0406b79e3c4142e0c9867bafffab5"
+  },
+  {
+   "component": "imgui",
+   "member": "imgui-b1bcb12a624af7509894c8e77dd47416997777fa/imgui.h",
+   "role": "header",
+   "bytes": 457812,
+   "sha256": "fa17ec4535996829433a8124d257979b70cdf27ff4b3d89a1c66228646e2a694"
+  },
+  {
+   "component": "rlimgui",
+   "member": "rlImGui-118221c8a532501a3c2c236b62950877cbefc2b4/extras/IconsFontAwesome6.h",
+   "role": "header",
+   "bytes": 73719,
+   "sha256": "e7b6485fa668963f7d85758b71bc97a1608d1c229c640dd4fe9e5dc573d1afbc"
+  },
+  {
+   "component": "rlimgui",
+   "member": "rlImGui-118221c8a532501a3c2c236b62950877cbefc2b4/rlImGui.h",
+   "role": "header",
+   "bytes": 8230,
+   "sha256": "007a29a08a38e881ed52c7f20a08ca36c949bdfb70eca850e46266201bdc958c"
+  },
+  {
+   "component": "rlimgui",
+   "member": "rlImGui-118221c8a532501a3c2c236b62950877cbefc2b4/extras/FontAwsome_LICENSE.txt",
+   "role": "license",
+   "bytes": 1548,
+   "sha256": "e779748dfe75e84f974df3c7bc07f842011a100159158b0f1f49b2f2a5a515cb"
+  }
+ ],
+ "counts": {
+  "headers": 37,
+  "runtime_dlls": 28,
+  "import_libs": 5,
+  "licenses": 5
+ }
+}

@@ -1,0 +1,401 @@
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -427,6 +427,241 @@
+             return context;
+         }
+ 
++        // SIO2 completes Program/Erase synchronously. A direct bus write
++        // must be durable before its response, even in the batching profile.
++        struct CardTransfer
++        {
++            uint64_t generation, deadline;
++            uint32_t queue, base, descriptor, requesterGp, requesterSp;
++            int requester, eventFlag;
++            bool waiting = false;
++        };
++        std::optional<CardTransfer> pendingCardTransfer;
++        bool cardTransferActive = false;
++
++        std::optional<uint32_t> originalSio2Base(const CpuState &cpu, uint32_t stub, uint32_t caller,
++                                                 IopThreadState state = IopThreadState::Running)
++        {
++            constexpr std::array<uint8_t, 32> originalSio2man{
++                0x56,0x5e,0xc7,0x7e,0x75,0xf1,0x74,0xcf,0xdd,0xf7,0x2c,0x41,0xcc,0xc4,0x46,0xc1,
++                0xc0,0x7a,0x3d,0x5f,0xb0,0xa2,0xcc,0xfe,0xfa,0xd3,0x37,0xcb,0x8a,0x7d,0x07,0x28};
++            const auto *thread = kernel.currentThread();
++            if (activeCpu != &cpu || !thread || &thread->cpu != &cpu || thread->state != state ||
++                intrman.interruptContextActive() || servicingDmaInterrupts || servicingGuestCallbacks ||
++                loadcore.callbackDispatchActive() || cpu.pc < stub)
++                return std::nullopt;
++            const uint32_t base = cpu.pc - stub;
++            if (cpu.gpr[31] != base + caller || !memory.ownsRamRange(base + 0xfccu, 16u))
++                return std::nullopt;
++            // SIO2MAN keeps the RPC requester's GP in its transfer export.
++            // Validate that code by the resident module's own metadata. The
++            // DMA worker, which SIO2MAN created, still needs its live GP.
++            const bool rpcRequester = stub == 0xea8u || stub == 0xec0u;
++            for (const auto &[id, module] : modules)
++            {
++                if (module.base != base || (!rpcRequester && cpu.gpr[28] != module.gp))
++                    continue;
++                const auto callerSource = captureRpcHandlerSource(cpu.gpr[31] - 8u, module.gp);
++                const auto stubSource = captureRpcHandlerSource(cpu.pc, module.gp);
++                if (callerSource && stubSource && callerSource->moduleId == id && stubSource->moduleId == id &&
++                    validateRpcHandlerSource(*callerSource, originalSio2man))
++                    return base;
++            }
++            return std::nullopt;
++        }
++
++        std::array<unsigned, 12> cardHandshakeSamples{};
++
++        void traceCardHandshake(size_t stage, const CpuState &cpu, const CardTransfer *request = nullptr)
++        {
++            if (!cardPersistenceProxy.diagnose || rpc.uniquePendingRawCardWriter() == UINT32_MAX ||
++                ++cardHandshakeSamples.at(stage) > 2u)
++                return;
++            const auto *owner = request ? kernel.threadStateForNative(request->requester) : nullptr;
++            std::fprintf(stderr,
++                "[raw8-link] stage=%zu owner=%d pc=0x%x ra=0x%x gp=0x%x a0=0x%x a1=0x%x v0=0x%x "
++                "desc=0x%x request=%u waiting=%u requester_pc=0x%x requester_state=%u\n",
++                stage, kernel.currentThreadId(), cpu.pc, cpu.gpr[31], cpu.gpr[28], cpu.gpr[4], cpu.gpr[5],
++                cpu.gpr[2], cpu.gpr[18], request ? 1u : 0u, request && request->waiting ? 1u : 0u,
++                owner ? owner->cpu.pc : 0u, owner ? static_cast<unsigned>(owner->state) : 0u);
++        }
++
++        // SIO2MAN posts the request after publishing the descriptor. Its
++        // caller waits for completion on the same event flag. Keep the token
++        // across the IOP thread switch only until channel 11 starts.
++        void observeCardTransferEvent(uint16_t ordinal, const CpuState &cpu)
++        {
++            const uint32_t flag = cpu.gpr[4];
++            const uint32_t bits = cpu.gpr[5];
++            if (ordinal == 6u && bits == 0x400u)
++                traceCardHandshake(0u, cpu, pendingCardTransfer ? &*pendingCardTransfer : nullptr);
++            if (ordinal == 10u && bits == 0x800u)
++                traceCardHandshake(1u, cpu, pendingCardTransfer ? &*pendingCardTransfer : nullptr);
++            if (pendingCardTransfer && static_cast<uint32_t>(pendingCardTransfer->eventFlag) == flag)
++            {
++                constexpr uint32_t transferBits = 0x1c00u;
++                if (ordinal == 5u || ((ordinal == 6u || ordinal == 7u) && (bits & transferBits)))
++                    pendingCardTransfer.reset();
++                else if ((ordinal == 8u || ordinal == 9u) && (~bits & transferBits))
++                {
++                    const auto base = originalSio2Base(cpu, 0xeb8u, 0x520u);
++                    if (ordinal != 8u || bits != 0xfffffbffu || base != pendingCardTransfer->base ||
++                        memory.read32(*base + 0xfd0u) != static_cast<uint32_t>(kernel.currentThreadId()))
++                        pendingCardTransfer.reset();
++                }
++            }
++
++            if (ordinal == 6u && bits == 0x400u && cpu.gpr[2] == 0u)
++            {
++                const auto base = originalSio2Base(cpu, 0xea8u, 0xab8u);
++                if (!base || flag == 0u || flag > INT32_MAX || memory.read32(*base + 0xfccu) != flag)
++                    return;
++                const auto queue = kernel.activeRpcQueue(cpu);
++                const uint64_t deadline = queue ? rpc.pendingRawCardDeadline(*queue, *this) : 0u;
++                const uint32_t descriptor = memory.read32(*base + 0xfd8u);
++                if (deadline > totalCycles && descriptor && !(descriptor & 3u) &&
++                    memory.ownsRamRange(descriptor, 0x88u))
++                    pendingCardTransfer = CardTransfer{kernel.generation(), deadline, *queue, *base, descriptor,
++                                                       cpu.gpr[28], cpu.gpr[29],
++                                                       kernel.currentThreadId(), static_cast<int>(flag)};
++                traceCardHandshake(pendingCardTransfer ? 2u : 3u, cpu,
++                    pendingCardTransfer ? &*pendingCardTransfer : nullptr);
++            }
++            else if (pendingCardTransfer && ordinal == 10u && bits == 0x800u &&
++                flag == static_cast<uint32_t>(pendingCardTransfer->eventFlag) &&
++                pendingCardTransfer->requester == kernel.currentThreadId())
++            {
++                const auto base = originalSio2Base(cpu, 0xec0u, 0xaccu, IopThreadState::EventFlag);
++                pendingCardTransfer->waiting = base == pendingCardTransfer->base && cpu.yielded &&
++                    cpu.gpr[6] == 0u && cpu.gpr[7] == 0u;
++                traceCardHandshake(pendingCardTransfer->waiting ? 4u : 5u, cpu, &*pendingCardTransfer);
++            }
++        }
++
++        bool matchCardTransfer(const CpuState &cpu)
++        {
++            const auto transfer = std::exchange(pendingCardTransfer, std::nullopt);
++            traceCardHandshake(transfer ? (transfer->waiting ? 6u : 7u) : 8u, cpu,
++                transfer ? &*transfer : nullptr);
++            if (!transfer || transfer->generation != kernel.generation() ||
++                transfer->deadline <= totalCycles)
++                return false;
++            const auto base = originalSio2Base(cpu, 0xe30u, 0x2b4u);
++            if (!base || *base != transfer->base || cpu.gpr[18] != transfer->descriptor ||
++                memory.read32(*base + 0xfd8u) != transfer->descriptor ||
++                memory.read32(*base + 0xfd0u) != static_cast<uint32_t>(kernel.currentThreadId()) ||
++                memory.read32(*base + 0xfccu) != static_cast<uint32_t>(transfer->eventFlag))
++            {
++                traceCardHandshake(9u, cpu, &*transfer);
++                return false;
++            }
++            // The pinned worker configures channel 11 from these three
++            // descriptor words before starting the synchronous SIO2 TX.
++            const uint32_t address = memory.read32(transfer->descriptor + 0x7cu) & 0x00ffffffu;
++            const uint32_t block = (memory.read32(transfer->descriptor + 0x80u) & 0xffffu) |
++                (memory.read32(transfer->descriptor + 0x84u) << 16u);
++            if (memory.read32(0x1f801540u) != address || memory.read32(0x1f801544u) != block ||
++                memory.read32(0x1f801548u) != 0x201u)
++            {
++                traceCardHandshake(10u, cpu, &*transfer);
++                return false;
++            }
++            const auto *worker = kernel.currentThread();
++            const auto *requester = kernel.threadStateForNative(transfer->requester);
++            traceCardHandshake(11u, cpu, &*transfer);
++            if (!worker || worker->entry != *base + 0x39cu || !requester ||
++                kernel.activeRpcQueue(requester->cpu) != transfer->queue ||
++                rpc.pendingRawCardDeadline(transfer->queue, *this) != transfer->deadline)
++                return false;
++            const auto &caller = requester->cpu;
++            if (caller.exception || caller.gpr[28] != transfer->requesterGp ||
++                caller.gpr[29] != transfer->requesterSp)
++                return false;
++            if (transfer->waiting)
++                return requester->state == IopThreadState::EventFlag && requester->waitId == transfer->eventFlag &&
++                    requester->waitBits == 0x800u && requester->waitMode == 0u && requester->waitResultAddress == 0u;
++            // The higher priority SIO2 worker may run before the caller
++            // executes the WaitEventFlag JAL. This source-bound window has
++            // no branch or write between the successful post and that JAL.
++            return requester->state == IopThreadState::Ready && !caller.branchPending &&
++                caller.gpr[31] == *base + 0xab8u && caller.pc >= *base + 0xab8u &&
++                caller.pc <= *base + 0xac4u && !(caller.pc & 3u);
++        }
++
++        struct CardPersistenceProxy final : IopSio2MemoryCardHost
++        {
++            explicit CardPersistenceProxy(Impl &owner) : impl(owner) {}
++            Impl &impl;
++            IopSio2MemoryCardHost *backend = nullptr;
++            bool diagnose = false;
++            std::array<std::array<unsigned, 6>, 32> outcomes{};
++            ~CardPersistenceProxy() override
++            {
++                if (!diagnose) return;
++                for (size_t fno = 0; fno < outcomes.size(); ++fno)
++                    for (size_t reason = 0; reason < outcomes[fno].size(); ++reason)
++                        if (outcomes[fno][reason] != 0u)
++                            std::fprintf(stderr, "[raw8-owner] total fno=%zu reason=%zu writes=%u\n",
++                                         fno, reason, outcomes[fno][reason]);
++            }
++
++            bool sio2MemoryCardAbsent(uint32_t port, uint32_t slot) const override
++            { return backend->sio2MemoryCardAbsent(port, slot); }
++            std::span<const uint8_t> sio2MemoryCardImage(uint32_t port, uint32_t slot) const override
++            { return backend->sio2MemoryCardImage(port, slot); }
++            bool sio2MemoryCardWritable(uint32_t port, uint32_t slot) const override
++            { return backend->sio2MemoryCardWritable(port, slot); }
++
++            bool deferCurrentWrite(uint32_t port, uint32_t slot)
++            {
++                const auto *cpu = impl.activeCpu;
++                const bool current = cpu && impl.kernel.isCurrentThreadCpu(*cpu);
++                const unsigned blocked = (impl.intrman.interruptContextActive() ? 1u : 0u) |
++                    (impl.servicingDmaInterrupts ? 2u : 0u) | (impl.servicingGuestCallbacks ? 4u : 0u) |
++                    (impl.loadcore.callbackDispatchActive() ? 8u : 0u);
++                const auto queue = port == 0u && slot == 0u && current && !blocked
++                    ? impl.kernel.activeRpcQueue(*cpu) : std::nullopt;
++                const bool deferred = port == 0u && slot == 0u && current && !blocked &&
++                    (impl.cardTransferActive || (queue && impl.rpc.pendingRawCardDeadline(*queue, impl) != 0u));
++                if (diagnose)
++                {
++                    // 0=batch, 1=wrong card, 2=no current TCB, 3=IRQ or callback,
++                    // 4=no queue on this CPU, 5=queue is not the bound card RPC.
++                    const unsigned reason = deferred ? 0u : (port || slot) ? 1u : !current ? 2u
++                        : blocked ? 3u : !queue ? 4u : 5u;
++                    const auto fno = impl.rpc.uniquePendingRawCardWriter();
++                    const unsigned index = fno < outcomes.size() - 1 ? fno : 31u;
++                    if (++outcomes[index][reason] <= 2u)
++                        std::fprintf(stderr,
++                            "[raw8-owner] sample fno=%u reason=%u owner=%d pc=0x%x queue=0x%x blocked=%u\n",
++                            index, reason, impl.kernel.currentThreadId(), cpu ? cpu->pc : 0u,
++                            queue.value_or(0u), blocked);
++                }
++                return deferred;
++            }
++
++            void persist(uint32_t port, uint32_t slot)
++            {
++                if (impl.host.memoryCard({MemoryCardOperation::PersistRaw, {port, slot}}) != 0)
++                    throw research::UnimplementedService("SIO2 direct Raw8 write was not durable");
++            }
++
++            void sio2MemoryCardProgram(uint32_t port, uint32_t slot, uint32_t address,
++                                       std::span<const uint8_t> data) override
++            {
++                const bool defer = deferCurrentWrite(port, slot);
++                backend->sio2MemoryCardProgram(port, slot, address, data);
++                if (!defer) persist(port, slot);
++            }
++
++            void sio2MemoryCardErase(uint32_t port, uint32_t slot, uint32_t address) override
++            {
++                const bool defer = deferCurrentWrite(port, slot);
++                backend->sio2MemoryCardErase(port, slot, address);
++                if (!defer) persist(port, slot);
++            }
++        } cardPersistenceProxy{*this};
++
+         explicit Impl(IopHost &hostRef)
+             : host(hostRef),
+               sysmem(host, memory),
+@@ -461,7 +696,20 @@
+ #endif
+             spu2PcmHost = dynamic_cast<IopSpu2PcmHost *>(&host);
+             memory.sio2().attach(dynamic_cast<IopSio2PadHost *>(&host));
+-            memory.sio2().attachMemoryCard(dynamic_cast<IopSio2MemoryCardHost *>(&host));
++            auto *cardBackend = dynamic_cast<IopSio2MemoryCardHost *>(&host);
++#if defined(PS2X_RESEARCH_PRIVATE_IO) && PS2X_RESEARCH_PRIVATE_IO
++            const char *cardSync = std::getenv("PS2X_RESEARCH_MC_SYNC_RPC");
++            const char *cardMedia = std::getenv("PS2X_RESEARCH_MC_MEDIA");
++            if (cardBackend && cardSync && std::strcmp(cardSync, "1") == 0 &&
++                cardMedia && std::strcmp(cardMedia, "write-test-raw8") == 0)
++            {
++                cardPersistenceProxy.backend = cardBackend;
++                const char *cardDiag = std::getenv("PS2X_RESEARCH_MC_SCOPE_DIAG");
++                cardPersistenceProxy.diagnose = cardDiag && std::strcmp(cardDiag, "1") == 0;
++                cardBackend = &cardPersistenceProxy;
++            }
++#endif
++            memory.sio2().attachMemoryCard(cardBackend);
+             if (!memory.attachSpu2Registers(this))
+                 throw research::UnimplementedService("SPU2 L1: conflicting IOP bus owner");
+             auto *peer = dynamic_cast<IopRebootPeer *>(&host);
+@@ -656,6 +904,7 @@
+                     throw research::UnimplementedService("SPU2 PCM: reset requires host output drain");
+             }
+             reboot.requireQuiescent(activity());
++            pendingCardTransfer.reset();
+             if (researchIdleFastpath)
+                 std::fprintf(stderr, "[iop:idle-fastpath] reason=reset hits=%llu cycles=%llu\n",
+                     static_cast<unsigned long long>(idleFastpathHits), static_cast<unsigned long long>(idleFastpathCycles));
+@@ -1030,9 +1279,10 @@
+             }
+             if (iequals(call.library, "thevent"))
+             {
+-                return kernel.dispatchEventImport(call.ordinal, cpu)
+-                           ? ImportDisposition::Handled
+-                           : ImportDisposition::Missing;
++                const bool handled = kernel.dispatchEventImport(call.ordinal, cpu);
++                if (handled && call.version == 0x0101u && cardPersistenceProxy.backend)
++                    observeCardTransferEvent(call.ordinal, cpu);
++                return handled ? ImportDisposition::Handled : ImportDisposition::Missing;
+             }
+             if (iequals(call.library, "sifcmd"))
+             {
+@@ -1229,6 +1479,13 @@
+                     }
+                     else
+                     {
++                        struct CardTransferScope
++                        {
++                            bool &active;
++                            bool previous;
++                            ~CardTransferScope() { active = previous; }
++                        } scope{cardTransferActive, cardTransferActive};
++                        cardTransferActive = a0 == 11u && cardPersistenceProxy.backend && matchCardTransfer(cpu);
+                         write32(base + 8u, memory.read32(base + 8u) | 0x01000000u);
+                         // Original setter leaves the raw KSEG1 CHCR pointer.
+                         setV0((base + 8u) | 0xA0000000u);
+@@ -1626,6 +1883,8 @@
+                     (moduleStartContinuations.contains(kernel.currentThreadId()) &&
+                      !moduleStartContinuations.at(kernel.currentThreadId()).empty()))
+                     throw research::UnimplementedService("SIF queue: handler return has foreign CPU or unfinished module entry");
++                if (pendingCardTransfer && pendingCardTransfer->queue == *queue)
++                    pendingCardTransfer.reset();
+                 rpc.completeQueuedCall(*queue, cpu, *this);
+                 kernel.finishRpcCall(*queue, cpu);
+                 return false;
+--- a/ps2xIOP/src/emulator/services/iop_rpc.cpp
++++ b/ps2xIOP/src/emulator/services/iop_rpc.cpp
+@@ -14,6 +14,7 @@
+ #include <algorithm>
+ #include <array>
+ #include <cstring>
++#include <cstdlib>
+ #include <limits>
+ #include <sstream>
+ #include <type_traits>
+@@ -2216,6 +2217,48 @@
+         return call != m_pendingRawCalls.end() ? call->second.description : "queue has no pending RPC";
+     }
+ 
++    bool IopRpcBridge::isPendingRawCardWriter(uint32_t queue) const noexcept
++    {
++        const auto pending = m_pendingRawCalls.find(queue);
++        if (pending == m_pendingRawCalls.end())
++            return false;
++        const auto &call = pending->second;
++        const auto fno = call.request[8];
++        if (call.server.sid != 0x80000400u || call.server.queue != queue ||
++            m_initGeneration != m_kernel.generation() || call.server.generation != m_kernel.generation() ||
++            (fno != 2u && fno != 3u && fno != 6u && fno != 0x10u))
++            return false;
++        const auto server = m_servers.find(call.server.sid);
++        return server != m_servers.end() && server->second.queue == queue &&
++            server->second.generation == call.server.generation &&
++            server->second.function == call.server.function && server->second.gp == call.server.gp;
++    }
++
++    uint64_t IopRpcBridge::pendingRawCardDeadline(uint32_t queue,
++        const IopGuestExecutor &executor) const noexcept
++    {
++        constexpr std::array<uint8_t, 32> originalMcserv{
++            0x50,0x06,0xb0,0xdd,0x65,0x0f,0xa4,0x16,0xd0,0x3a,0x55,0x9b,0xc8,0xe3,0xba,0xe8,
++            0xa7,0xae,0x95,0xbe,0x81,0xf3,0xe4,0xf3,0xfd,0x9b,0xd5,0x24,0xfa,0x27,0xe0,0x00};
++        if (!isPendingRawCardWriter(queue) || !hasSourceBoundServer(0x80000400u, originalMcserv, executor))
++            return 0u;
++        return m_pendingRawCalls.find(queue)->second.deadline;
++    }
++
++    uint32_t IopRpcBridge::uniquePendingRawCardWriter() const noexcept
++    {
++        uint32_t operation = UINT32_MAX;
++        for (const auto &[queue, call] : m_pendingRawCalls)
++        {
++            if (!isPendingRawCardWriter(queue))
++                continue;
++            if (operation != UINT32_MAX)
++                return UINT32_MAX;
++            operation = call.request[8];
++        }
++        return operation;
++    }
++
+     void IopRpcBridge::completeQueuedCall(uint32_t queue, IopCpuState &cpu, IopGuestExecutor &executor)
+     {
+         const auto found = m_pendingRawCalls.find(queue);
+@@ -2270,6 +2313,17 @@
+             if (buffers[0] != call.receiveAddress || !m_host.readGuest(buffers[1], probe.data(), probe.size()))
+                 throw research::UnimplementedService("SIF direct reply: completion range changed before original return");
+         }
++        // Preserve the durability of an acknowledged Raw8 RPC while avoiding a disk
++        // barrier on every NAND program or erase within that RPC.
++        static const bool batchRawCardWrites = [] {
++            const char *enabled = std::getenv("PS2X_RESEARCH_MC_SYNC_RPC");
++            const char *media = std::getenv("PS2X_RESEARCH_MC_MEDIA");
++            return enabled && std::strcmp(enabled, "1") == 0 &&
++                media && std::strcmp(media, "write-test-raw8") == 0;
++        }();
++        if (batchRawCardWrites && originalSource == &originalMcserv &&
++            m_host.memoryCard({MemoryCardOperation::PersistRaw, {0u, 0u}}) != 0)
++            throw research::UnimplementedService("SIF MC raw persistence failed before RPC reply");
+         const uint32_t outputBytes = returnPointer != 0u ? call.request[11] : 0u;
+         if (outputBytes != 0u)
+         {
+--- a/ps2xIOP/src/emulator/services/iop_rpc.h
++++ b/ps2xIOP/src/emulator/services/iop_rpc.h
+@@ -132,6 +132,10 @@
+         void requirePendingBudget(uint64_t currentCycle, uint64_t generation) const;
+         [[nodiscard]] uint64_t nextPendingDeadline(uint64_t fallback) const noexcept;
+         [[nodiscard]] std::string pendingCallDescription(uint32_t queue) const;
++        [[nodiscard]] bool isPendingRawCardWriter(uint32_t queue) const noexcept;
++        [[nodiscard]] uint32_t uniquePendingRawCardWriter() const noexcept;
++        [[nodiscard]] uint64_t pendingRawCardDeadline(uint32_t queue,
++            const IopGuestExecutor &executor) const noexcept;
+         void completeQueuedCall(uint32_t queue, IopCpuState &cpu, IopGuestExecutor &executor);
+ 
+         [[nodiscard]] bool hasServer(uint32_t sid) const noexcept;

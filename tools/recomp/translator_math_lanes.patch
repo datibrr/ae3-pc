@@ -1,0 +1,127 @@
+--- a/ps2xRecomp/src/lib/mmi_translation_helpers.cpp
++++ b/ps2xRecomp/src/lib/mmi_translation_helpers.cpp
+@@ -199,7 +199,7 @@
+         case MMI3_PMTLO:
+             return translatePMTLO(inst);
+         case MMI3_PINTEH:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PINTEH(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_or_si128(_mm_and_si128(GPR_VEC(ctx, {}), _mm_set1_epi32(0xFFFF)), _mm_slli_epi32(GPR_VEC(ctx, {}), 16)));", rd, rt, rs);
+         case MMI3_PMULTUW:
+             return translatePMULTUW(inst);
+         case MMI3_PDIVUW:
+@@ -400,21 +400,21 @@
+ 
+     std::string CodeGenerator::translatePHMADH(const Instruction &inst)
+     {
+-        // Parallel Horizontal Multiply Add Halfword -> results to HI/LO and rd
+-        return fmt::format("{{ __m128i evens = _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(2,0,2,0)); \n" // Select even halfwords
+-                           "   __m128i odds  = _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(3,1,3,1)); \n" // Select odd halfwords
+-                           "   __m128i prod_ev = _mm_mullo_epi16(evens, _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(2,0,2,0))); \n"
+-                           "   __m128i prod_od = _mm_mullo_epi16(odds,  _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(3,1,3,1))); \n"
+-                           "   __m128i sum_pairs = _mm_add_epi16(prod_ev, prod_od); \n"                            // Add rs[0]*rt[0] + rs[1]*rt[1], etc.
+-                           "   int32_t h0 = _mm_extract_epi16(sum_pairs, 0) + _mm_extract_epi16(sum_pairs, 1); \n" // Horizontal add within low 32b
+-                           "   int32_t h1 = _mm_extract_epi16(sum_pairs, 2) + _mm_extract_epi16(sum_pairs, 3); \n" // Horizontal add within next 32b
+-                           "   int32_t h2 = _mm_extract_epi16(sum_pairs, 4) + _mm_extract_epi16(sum_pairs, 5); \n"
+-                           "   int32_t h3 = _mm_extract_epi16(sum_pairs, 6) + _mm_extract_epi16(sum_pairs, 7); \n"
+-                           "   int64_t acc = Ps2HiLoToU64(ctx->hi, ctx->lo); \n"
+-                           "   acc += (int64_t)h0 + (int64_t)h1 + (int64_t)h2 + (int64_t)h3; \n"
+-                           "   ctx->lo = (uint32_t)acc; ctx->hi = (uint32_t)(acc >> 32); \n"
+-                           "   SET_GPR_U64(ctx, {}, acc); }}",
+-                           inst.rs, inst.rt, inst.rs, inst.rt, inst.rd);
++        // Each pair sum and its odd signed product replace a HI/LO word pair.
++        // Snapshot sources before any write, including when rd aliases rs or rt.
++        return fmt::format("{{ __m128i rs = GPR_VEC(ctx, {}); __m128i rt = GPR_VEC(ctx, {}); \n"
++                           "   __m128i sums = _mm_madd_epi16(rs, rt); \n"
++                           "   __m128i low = _mm_mullo_epi16(rs, rt); \n"
++                           "   __m128i high = _mm_mulhi_epi16(rs, rt); \n"
++                           "   __m128i odd = _mm_or_si128(_mm_srli_epi32(low, 16), _mm_andnot_si128(_mm_set1_epi32(0xFFFF), high)); \n"
++                           "   __m128i lower = _mm_unpacklo_epi32(sums, odd); \n"
++                           "   __m128i upper = _mm_unpackhi_epi32(sums, odd); \n"
++                           "   ctx->lo = (uint64_t)_mm_cvtsi128_si64(lower); \n"
++                           "   ctx->hi = (uint64_t)_mm_cvtsi128_si64(_mm_srli_si128(lower, 8)); \n"
++                           "   ctx->lo1 = (uint64_t)_mm_cvtsi128_si64(upper); \n"
++                           "   ctx->hi1 = (uint64_t)_mm_cvtsi128_si64(_mm_srli_si128(upper, 8)); \n"
++                           "   SET_GPR_VEC(ctx, {}, sums); }}",
++                           inst.rs, inst.rt, inst.rd);
+     }
+ 
+ 
+@@ -520,8 +520,8 @@
+ 
+     std::string CodeGenerator::translatePROT3W(const Instruction &inst)
+     {
+-        // Rotates words left by 3: [d,c,b,a] -> [a,d,c,b]
+-        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(0,3,2,1)));",
++        // Rotate words 0,1,2 to 1,2,0; preserve word 3.
++        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(3,0,2,1)));",
+                            inst.rd, inst.rt);
+     }
+ 
+@@ -577,8 +577,8 @@
+ 
+     std::string CodeGenerator::translatePEXCW(const Instruction &inst)
+     {
+-        // Parallel Exchange Center Word (Swaps words 0<>2, 1<>3)
+-        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(1,0,3,2)));",
++        // Exchange words 1 and 2; preserve words 0 and 3.
++        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(3,1,2,0)));",
+                            inst.rd, inst.rt);
+     }
+ 
+--- a/ps2xRecomp/src/lib/vu_translator.cpp
++++ b/ps2xRecomp/src/lib/vu_translator.cpp
+@@ -263,22 +263,19 @@
+                 }
+                 case VU0_S2_VCLIPw:
+                 {
+-                    uint8_t field = inst.function & 0x3;
+-                    std::string shuffle_pattern = fmt::format("_MM_SHUFFLE({},{},{},{})", field, field, field, field);
+-
++                    // CLIP always compares against |Ft.w|, including EE denormals.
+                     return fmt::format(
+-                        "{{ __m128 fs = ctx->vu0_vf[{}]; "
+-                        "__m128 ft = _mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], {}); "
+-                        "__m128 neg_ft = _mm_xor_ps(ft, _mm_castsi128_ps(_mm_set1_epi32(0x80000000))); "
+-                        "__m128 gt = _mm_cmpgt_ps(fs, ft); "
+-                        "__m128 lt = _mm_cmplt_ps(fs, neg_ft); "
+-                        "uint32_t gt_mask = (uint32_t)_mm_movemask_ps(gt); "
+-                        "uint32_t lt_mask = (uint32_t)_mm_movemask_ps(lt); "
+-                        "uint32_t flags = ((lt_mask & 0x1) << 0) | ((gt_mask & 0x1) << 1) | "
+-                        "((lt_mask & 0x2) << 1) | ((gt_mask & 0x2) << 2) | "
+-                        "((lt_mask & 0x4) << 2) | ((gt_mask & 0x4) << 3); "
+-                        "ctx->vu0_clip_flags = ((ctx->vu0_clip_flags << 6) | (flags & 0x3F)) & 0xFFFFFF; }}",
+-                        inst.rd, inst.rt, inst.rt, shuffle_pattern);
++                        "{{ uint32_t fs[4], ft[4]; "
++                        "_mm_storeu_si128((__m128i*)fs, _mm_castps_si128(ctx->vu0_vf[{}])); "
++                        "_mm_storeu_si128((__m128i*)ft, _mm_castps_si128(ctx->vu0_vf[{}])); "
++                        "uint32_t limit = ft[3] & 0x7FFFFFFFu; "
++                        "if ((limit & 0x7F800000u) == 0) limit = 0x007FFFFFu; "
++                        "uint32_t flags = 0; "
++                        "for (unsigned lane = 0; lane < 3; ++lane) {{ "
++                        "if ((int32_t)fs[lane] > (int32_t)limit) flags |= 1u << (2 * lane); "
++                        "if ((int32_t)(fs[lane] ^ 0x80000000u) > (int32_t)limit) flags |= 2u << (2 * lane); }} "
++                        "ctx->vu0_clip_flags = ((ctx->vu0_clip_flags << 6) | flags) & 0xFFFFFFu; }}",
++                        inst.rd, inst.rt);
+                 }
+                 case VU0_S2_VNOP:
+                     return fmt::format("// NOP operation, no action needed for VU0");
+--- a/ps2xRecomp/src/lib/fpu_translator.cpp
++++ b/ps2xRecomp/src/lib/fpu_translator.cpp
+@@ -74,9 +74,15 @@
+             case COP1_S_FLOOR_W:
+                 return fmt::format("{{ int32_t tmp = FPU_FLOOR_W_S(ctx->f[{}]); std::memcpy(&ctx->f[{}], &tmp, sizeof(tmp)); }}", fs, fd);
+             case COP1_S_CVT_W:
+-                return fmt::format("{{ int32_t tmp = FPU_CVT_W_S(ctx->f[{}]); std::memcpy(&ctx->f[{}], &tmp, sizeof(tmp)); }}", fs, fd);
++                // EE CVT.W.S truncates independently of the host rounding mode.
++                // Only cast the exponent range that fits int32_t; larger EE
++                // words (including IEEE Inf/NaN encodings) saturate by sign.
++                return fmt::format("{{ uint32_t bits; std::memcpy(&bits, &ctx->f[{}], sizeof(bits)); "
++                                   "int32_t tmp = (bits & 0x7F800000u) <= 0x4E800000u ? static_cast<int32_t>(ctx->f[{}]) : "
++                                   "((bits & 0x80000000u) != 0u ? (-2147483647 - 1) : 2147483647); "
++                                   "std::memcpy(&ctx->f[{}], &tmp, sizeof(tmp)); }}", fs, fs, fd);
+             case COP1_S_RSQRT:
+-                return fmt::format("ctx->f[{}] = 1.0f / sqrtf(ctx->f[{}]);", fd, fs);
++                return fmt::format("ctx->f[{}] = ctx->f[{}] / sqrtf(ctx->f[{}]);", fd, fs, ft);
+             case COP1_S_ADDA:
+                 return fmt::format("FPU_SET_ACC(ctx, FPU_ADD_S(ctx->f[{}], ctx->f[{}]));", fs, ft);
+             case COP1_S_SUBA:

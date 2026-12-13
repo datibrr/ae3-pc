@@ -1,0 +1,49 @@
+--- a/ps2xIOP/src/emulator/core/iop_memory.cpp
++++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
+@@ -78,27 +78,28 @@
+ 
+         constexpr uint32_t kDpcr1Address = 0x1F8010F0u;
+         constexpr uint32_t kDpcr2Address = 0x1F801570u;
++        constexpr uint32_t kSpuDelayAddress = 0x1F801014u;
++        constexpr uint32_t kSpu1DelayAddress = 0x1F801414u;
+         // Supported HLE boot/reset profile: PAL-ROM DMACMAN entryb38 writes
+         // this software initialization value. It is not a power-on measurement.
+         constexpr uint32_t kDmacmanDpcr2Initial = 0x07777777u;
+ 
+-        // Original LIBSD1550 configures only these SPU2 bus mappings/delays.
+-        // Other values need a separate provider; these are not generic latches.
++        // Boot mappings and delays established by the original LIBSD1550.
+         std::optional<uint32_t> ssbusConfigurationValue(uint32_t address)
+         {
+             switch (address)
+             {
+             case 0x1F801404u: return 0xBF900000u;
+             case 0x1F80140Cu: return 0xBF900800u;
+-            case 0x1F801014u:
+-            case 0x1F801414u: return 0x200B31E1u;
++            case kSpuDelayAddress:
++            case kSpu1DelayAddress: return 0x200B31E1u;
+             default: return std::nullopt;
+             }
+         }
+ 
+         bool overlapsBusConfiguration(uint32_t address, uint32_t width)
+         {
+-            for (uint32_t base : {kDpcr1Address, 0x1F801404u, 0x1F80140Cu, 0x1F801014u, 0x1F801414u})
++            for (uint32_t base : {kDpcr1Address, 0x1F801404u, 0x1F80140Cu, kSpuDelayAddress, kSpu1DelayAddress})
+                 if (address < base + 4u && static_cast<uint64_t>(address) + width > base)
+                     return true;
+             return false;
+@@ -547,7 +548,11 @@
+         }
+         if (const auto supported = ssbusConfigurationValue(address))
+         {
+-            if (value != *supported)
++            // LIBSD1550 switches either SPU delay register between DMA timings 0 and 2.
++            // Preserve the selected timing in the existing register readback.
++            const bool spuDmaDelay = (address == kSpuDelayAddress || address == kSpu1DelayAddress) &&
++                                     value == 0x220B31E1u;
++            if (value != *supported && !spuDmaDelay)
+             {
+                 std::ostringstream detail;
+                 detail << "SSBUS L1: unsupported mapping address=0x" << std::hex << address

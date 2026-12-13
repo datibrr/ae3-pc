@@ -1,0 +1,102 @@
+--- a/form13_simd.cpp
++++ b/form13_simd.cpp
+@@ -90,11 +90,99 @@
+         value = _mm_or_si128(value, _mm_shuffle_epi32(value, _MM_SHUFFLE(2, 3, 0, 1)));
+         return static_cast<uint32_t>(_mm_cvtsi128_si32(value));
+     }
++    bool tryNormalForm13(const std::array<Form13SimdStep, 11>& steps, Form13SimdIo& io)
++    {
++        const auto shape = [](uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
++            return std::array<Form13SimdStep, 11>{{
++                {a, 3, 0, 0, false}, {c, 3, 0, 2, false}, {b, 0, 3, 4, false},
++                {8, a, 0, 4, true}, {9, a, 1, 4, true}, {10, a, 2, 4, true},
++                {11, a, 3, 1, true}, {12, c, 0, 4, false}, {13, c, 1, 4, true},
++                {14, c, 2, 4, true}, {d, 0, 3, 3, true}}};
++        };
++        static constexpr auto shape0088 = shape(4, 5, 6, 7);
++        static constexpr auto shape0cd0 = shape(1, 2, 15, 16);
++        static constexpr uint8_t registers0088[] = {4, 5, 6, 7};
++        static constexpr uint8_t registers0cd0[] = {1, 2, 15, 16};
++        static_assert(sizeof(Form13SimdStep) == 5);
++        if ((std::memcmp(io.regs, registers0088, sizeof(io.regs)) != 0 ||
++             std::memcmp(steps.data(), shape0088.data(), sizeof(steps)) != 0) &&
++            (std::memcmp(io.regs, registers0cd0, sizeof(io.regs)) != 0 ||
++             std::memcmp(steps.data(), shape0cd0.data(), sizeof(steps)) != 0))
++            return false;
++        const auto magnitudeMask = _mm_set1_epi32(INT32_MAX);
++        const auto expMask = _mm_set1_epi32(0x7f800000);
++        const auto zero = _mm_setzero_si128();
++        __m128i reject = zero;
++
++        // The first two products have exponents 65..188 when both operands
++        // are nonzero. Products of those vectors with an entry coefficient
++        // have exponents 34..219, and any four-term sum stays within 11..221.
++        // Cancellation cannot produce a smaller nonzero result: every
++        // rounded term lies on the 2^(34-127-23) binary grid.
++        const auto normalize = [&](__m128i input) {
++            const auto exponent = _mm_and_si128(input, expMask);
++            const auto zeroExponent = _mm_cmpeq_epi32(exponent, zero);
++            const auto tooSmall = _mm_cmpgt_epi32(_mm_set1_epi32(96 << 23), exponent);
++            const auto tooLarge = _mm_cmpgt_epi32(exponent, _mm_set1_epi32(157 << 23));
++            reject = _mm_or_si128(reject, _mm_andnot_si128(zeroExponent, _mm_or_si128(tooSmall, tooLarge)));
++            const auto denormalMagnitude = _mm_and_si128(zeroExponent, magnitudeMask);
++            return _mm_castsi128_ps(_mm_andnot_si128(denormalMagnitude, input));
++        };
++        const auto input = [&](unsigned reg) {
++            return _mm_loadu_si128(reinterpret_cast<const __m128i*>(io.vf[reg]));
++        };
++        const auto slot = [&](unsigned index) {
++            return normalize(_mm_loadu_si128(reinterpret_cast<const __m128i*>(io.slots[index].data())));
++        };
++        const auto scale = normalize(_mm_shuffle_epi32(input(3), _MM_SHUFFLE(0, 0, 0, 0)));
++        auto a = slot(0), b = slot(1), c = slot(2), d = slot(3);
++        const auto v8 = normalize(input(8)), v9 = normalize(input(9)), v10 = normalize(input(10));
++        const auto v11 = normalize(input(11)), v12 = normalize(input(12)), v13 = normalize(input(13));
++        const auto v14 = normalize(input(14));
++        if (_mm_movemask_ps(_mm_castsi128_ps(reject)))
++            return false;
++
++        __m128i stickySign = zero;
++        __m128i stickyZero = zero;
++        const auto remember = [&](__m128 value) {
++            const auto words = _mm_castps_si128(value);
++            stickySign = _mm_or_si128(stickySign, words);
++            stickyZero = _mm_or_si128(stickyZero, _mm_cmpeq_epi32(_mm_and_si128(words, magnitudeMask), zero));
++            return value;
++        };
++        a = remember(_mm_mul_ps(a, scale));
++        c = remember(_mm_mul_ps(c, scale));
++        b = remember(_mm_mul_ps(b, _mm_set1_ps(1.0f)));
++        b = remember(_mm_add_ps(b, _mm_mul_ps(v8, _mm_shuffle_ps(a, a, _MM_SHUFFLE(0, 0, 0, 0)))));
++        b = remember(_mm_add_ps(b, _mm_mul_ps(v9, _mm_shuffle_ps(a, a, _MM_SHUFFLE(1, 1, 1, 1)))));
++        b = remember(_mm_add_ps(b, _mm_mul_ps(v10, _mm_shuffle_ps(a, a, _MM_SHUFFLE(2, 2, 2, 2)))));
++        b = remember(_mm_add_ps(b, _mm_mul_ps(v11, _mm_shuffle_ps(a, a, _MM_SHUFFLE(3, 3, 3, 3)))));
++        auto acc = remember(_mm_mul_ps(v12, _mm_shuffle_ps(c, c, _MM_SHUFFLE(0, 0, 0, 0))));
++        acc = remember(_mm_add_ps(acc, _mm_mul_ps(v13, _mm_shuffle_ps(c, c, _MM_SHUFFLE(1, 1, 1, 1)))));
++        acc = remember(_mm_add_ps(acc, _mm_mul_ps(v14, _mm_shuffle_ps(c, c, _MM_SHUFFLE(2, 2, 2, 2)))));
++        d = remember(_mm_add_ps(acc, _mm_mul_ps(d, _mm_set1_ps(1.0f))));
++
++        const __m128 values[4] = {a, b, c, d};
++        for (unsigned i = 0; i < 4; ++i)
++            _mm_storeu_si128(reinterpret_cast<__m128i*>(io.slots[i].data()), _mm_castps_si128(values[i]));
++        _mm_storeu_si128(reinterpret_cast<__m128i*>(io.acc.data()), _mm_castps_si128(acc));
++        io.accOverflow = 0;
++        const auto zeroD = _mm_cmpeq_epi32(_mm_and_si128(_mm_castps_si128(d), magnitudeMask), zero);
++        const uint32_t zeroBits = laneBits(zeroD);
++        const uint32_t signBits = laneBits(_mm_castps_si128(d));
++        io.mac = zeroBits | (signBits << 4u);
++        const uint32_t current = (zeroBits ? 1u : 0u) | (signBits ? 2u : 0u);
++        const uint32_t sticky = (laneBits(stickyZero) ? 1u : 0u) | (laneBits(stickySign) ? 2u : 0u);
++        io.status = (io.status & 0xff0u) | current | (sticky << 6u);
++        return true;
++    }
+ }
+
+ void form13SimdBody(const std::array<Form13SimdStep, 11> &steps, Form13SimdIo &io) noexcept
+ {
+     using namespace form13_simd_detail;
++    if (tryNormalForm13(steps, io))
++        return;
+     __m128i slots[4];
+     for (unsigned slot = 0; slot < 4u; ++slot)
+         slots[slot] = _mm_loadu_si128(reinterpret_cast<const __m128i *>(io.slots[slot].data()));

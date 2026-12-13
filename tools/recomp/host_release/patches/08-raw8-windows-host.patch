@@ -1,0 +1,254 @@
+--- a/ps2xRuntime/src/lib/ps2_mc_readonly.cpp
++++ b/ps2xRuntime/src/lib/ps2_mc_readonly.cpp
+@@ -6,6 +6,7 @@
+ #include <algorithm>
+ #include <cstring>
+ #include <cstdlib>
++#include <cstdio>
+ #include <filesystem>
+ #include <span>
+ #include <string>
+@@ -29,6 +30,35 @@
+ 
+ namespace ps2x::iop::detail
+ {
++#if defined(_WIN32) && defined(PS2X_RESEARCH_PRIVATE_IO) && PS2X_RESEARCH_PRIVATE_IO
++    namespace
++    {
++        std::string rawCardSha256(std::span<const uint8_t> bytes)
++        {
++            std::vector<uint8_t> object;
++            BCRYPT_ALG_HANDLE algorithm = nullptr;BCRYPT_HASH_HANDLE state = nullptr;
++            struct Release
++            {
++                BCRYPT_ALG_HANDLE &algorithm;BCRYPT_HASH_HANDLE &state;
++                ~Release() { if (state) BCryptDestroyHash(state);if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0); }
++            } release{algorithm, state};
++            DWORD objectBytes = 0u, returned = 0u;
++            if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0 ||
++                BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&objectBytes),
++                                  sizeof(objectBytes), &returned, 0) < 0 || returned != sizeof(objectBytes))
++                throw research::UnimplementedService("IOP MC SHA256 provider unavailable");
++            object.resize(objectBytes);std::array<uint8_t, 32> digest{};
++            if (BCryptCreateHash(algorithm, &state, object.data(), objectBytes, nullptr, 0, 0) < 0 ||
++                BCryptHashData(state, const_cast<PUCHAR>(bytes.data()), static_cast<ULONG>(bytes.size()), 0) < 0 ||
++                BCryptFinishHash(state, digest.data(), static_cast<ULONG>(digest.size()), 0) < 0)
++                throw research::UnimplementedService("IOP MC SHA256 failed");
++            constexpr char digits[] = "0123456789abcdef";std::string result;
++            for (uint8_t byte : digest) { result.push_back(digits[byte >> 4]);result.push_back(digits[byte & 15]); }
++            return result;
++        }
++    }
++#endif
++
+     std::vector<uint8_t> loadReadOnlyMemoryCard(const std::filesystem::path &hostRoot)
+     {
+         const auto fail = [](const char *why) -> void {
+@@ -91,35 +121,13 @@
+                 fail("private card copy read failed");
+             return bytes;
+         };
+-        const auto hash = [&](std::span<const uint8_t> bytes) {
+-            std::vector<uint8_t> object;
+-            BCRYPT_ALG_HANDLE algorithm = nullptr;BCRYPT_HASH_HANDLE state = nullptr;
+-            struct Release
+-            {
+-                BCRYPT_ALG_HANDLE &algorithm;BCRYPT_HASH_HANDLE &state;
+-                ~Release() { if (state) BCryptDestroyHash(state);if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0); }
+-            } release{algorithm, state};
+-            DWORD objectBytes = 0u, returned = 0u;
+-            if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0 ||
+-                BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&objectBytes),
+-                                  sizeof(objectBytes), &returned, 0) < 0 || returned != sizeof(objectBytes))
+-                fail("SHA256 provider unavailable");
+-            object.resize(objectBytes);std::array<uint8_t, 32> digest{};
+-            if (BCryptCreateHash(algorithm, &state, object.data(), objectBytes, nullptr, 0, 0) < 0 ||
+-                BCryptHashData(state, const_cast<PUCHAR>(bytes.data()), static_cast<ULONG>(bytes.size()), 0) < 0 ||
+-                BCryptFinishHash(state, digest.data(), static_cast<ULONG>(digest.size()), 0) < 0)
+-                fail("SHA256 verification failed");
+-            constexpr char digits[] = "0123456789abcdef";std::string result;
+-            for (uint8_t byte : digest) { result.push_back(digits[byte >> 4]);result.push_back(digits[byte & 15]); }
+-            return result;
+-        };
+         const auto directory = sandbox / "native_cards";
+         const auto image = read(directory / "slot0.ps2", 8650752u);
+-        if (hash(image) != expected) fail("image SHA256 mismatch");
++        if (rawCardSha256(image) != expected) fail("image SHA256 mismatch");
+         // Fixed-size receipt is canonical ASCII, emitted by prepare_mc_copy.py.
+         // Its hash binds source SHA, original receipt and the actual copy tool.
+         const auto origin = read(directory / "slot0.origin", 336u);
+-        if (hash(origin) != originExpected) fail("copy provenance SHA256 mismatch");
++        if (rawCardSha256(origin) != originExpected) fail("copy provenance SHA256 mismatch");
+         const std::string text(origin.begin(), origin.end());
+         const std::string prefix = "AE3-MC-COPY-1\nbytes=8650752\nsha256=" + expected + "\nsource_sha256=" + expected + "\n";
+         if (text.compare(0, prefix.size(), prefix) != 0 || text.back() != '\n')
+@@ -148,10 +156,65 @@
+         std::vector<uint8_t> bytes;
+ #if defined(_WIN32)
+         HANDLE file = INVALID_HANDLE_VALUE;
+-        ~Impl() { if (file != INVALID_HANDLE_VALUE) CloseHandle(file); }
++        bool deferPersistence = false;
++        bool dirty = false;
++        bool writeFailed = false;
++        std::string originDigest;
++        bool diagnostics = false;
++        uint64_t writes = 0u;
++        uint64_t flushes = 0u;
++        ~Impl()
++        {
++            if (diagnostics)
++                std::fprintf(stderr, "[raw8-persistence] writes=%llu flushes=%llu pending=%u rpc_batch=%u\n",
++                    static_cast<unsigned long long>(writes), static_cast<unsigned long long>(flushes),
++                    dirty ? 1u : 0u, deferPersistence ? 1u : 0u);
++            if (file == INVALID_HANDLE_VALUE)
++                return;
++#if defined(PS2X_RESEARCH_PRIVATE_IO) && PS2X_RESEARCH_PRIVATE_IO
++            std::string closedDigest;
++            if (deferPersistence && writes != 0u && !dirty && !writeFailed && !originDigest.empty())
++            {
++                LARGE_INTEGER beginning{}, size{};
++                DWORD read = 0u;
++                if (GetFileSizeEx(file, &size) && size.QuadPart == static_cast<int64_t>(bytes.size()) &&
++                    SetFilePointerEx(file, beginning, nullptr, FILE_BEGIN) &&
++                    ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) &&
++                    read == bytes.size())
++                {
++                    try
++                    {
++                        closedDigest = rawCardSha256(bytes);
++                    }
++                    catch (...)
++                    {
++                        // Keep the work image available, without authorizing promotion.
++                    }
++                }
++            }
++            if (CloseHandle(file) && !closedDigest.empty())
++                std::fprintf(stderr, "[raw8-clean] v=1 work_origin=%s sha256=%s\n",
++                             originDigest.c_str(), closedDigest.c_str());
++#else
++            CloseHandle(file);
++#endif
++        }
+ #endif
+         [[noreturn]] static void fail(const char *why)
+         { throw research::UnimplementedService(std::string("IOP MC write-test: ") + why); }
++
++        void persist()
++        {
++#if defined(_WIN32) && defined(PS2X_RESEARCH_PRIVATE_IO) && PS2X_RESEARCH_PRIVATE_IO
++            if (!dirty) return;
++            if (!FlushFileBuffers(file))
++                fail("work-file persistence failed");
++            dirty = false;
++            ++flushes;
++#else
++            fail("private Windows profile unavailable");
++#endif
++        }
+ 
+         void commit(uint32_t address, std::span<const uint8_t> data)
+         {
+@@ -161,8 +224,14 @@
+             LARGE_INTEGER at{};at.QuadPart = address;DWORD written = 0u;
+             if (!SetFilePointerEx(file, at, nullptr, FILE_BEGIN) ||
+                 !WriteFile(file, data.data(), static_cast<DWORD>(data.size()), &written, nullptr) ||
+-                written != data.size() || !FlushFileBuffers(file))
+-                fail("work-file program/erase persistence failed");
++                written != data.size())
++            {
++                writeFailed = true;
++                fail("work-file program/erase failed");
++            }
++            ++writes;
++            dirty = true;
++            if (!deferPersistence) persist();
+             std::copy(data.begin(), data.end(), bytes.begin() + address);
+ #else
+             (void)address;(void)data;fail("private Windows profile unavailable");
+@@ -177,6 +246,10 @@
+         const char *profile = std::getenv("PS2X_RESEARCH_MC_MEDIA");
+         if (!profile || std::strcmp(profile, "write-test-raw8") != 0)
+             Impl::fail("write-test profile not explicitly selected");
++        const char *batched = std::getenv("PS2X_RESEARCH_MC_SYNC_RPC");
++        m_impl->deferPersistence = batched && std::strcmp(batched, "1") == 0;
++        const char *diagnostics = std::getenv("PS2X_RESEARCH_MC_PERSIST_DIAG");
++        m_impl->diagnostics = diagnostics && std::strcmp(diagnostics, "1") == 0;
+         auto ancestor = hostRoot.root_path();
+         for (const auto &part : hostRoot.relative_path())
+         {
+@@ -235,23 +308,9 @@
+         if (!readReceipt) Impl::fail("work provenance read failed");
+         // Receipt hash is explicit startup configuration; no inferred source
+         // provenance or trust in a filename alone.
+-        BCRYPT_ALG_HANDLE alg = nullptr;BCRYPT_HASH_HANDLE state = nullptr;
+-        struct Release {
+-            BCRYPT_ALG_HANDLE &alg;BCRYPT_HASH_HANDLE &state;
+-            ~Release() { if (state) BCryptDestroyHash(state);if (alg) BCryptCloseAlgorithmProvider(alg, 0); }
+-        } release{alg, state};
+-        DWORD objectSize = 0u, returned = 0u;
+-        if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0 ||
+-            BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&objectSize), sizeof(objectSize), &returned, 0) < 0 || returned != sizeof(objectSize))
+-            Impl::fail("work provenance SHA256 unavailable");
+-        std::vector<uint8_t> object(objectSize);std::array<uint8_t, 32> digest{};
+-        if (BCryptCreateHash(alg, &state, object.data(), objectSize, nullptr, 0, 0) < 0 ||
+-            BCryptHashData(state, rawReceipt.data(), static_cast<ULONG>(rawReceipt.size()), 0) < 0 ||
+-            BCryptFinishHash(state, digest.data(), static_cast<ULONG>(digest.size()), 0) < 0)
+-            Impl::fail("work provenance SHA256 failed");
+-        constexpr char hex[] = "0123456789abcdef";std::string hash;
+-        for (auto byte : digest) { hash.push_back(hex[byte >> 4u]);hash.push_back(hex[byte & 15u]); }
+-        if (hash != receiptHash) Impl::fail("work provenance hash mismatch");
++        if (rawCardSha256(rawReceipt) != receiptHash) Impl::fail("work provenance hash mismatch");
++        m_impl->originDigest = receiptHash;
++        constexpr char hex[] = "0123456789abcdef";
+         m_impl->file = open(directory / "slot0.ps2", GENERIC_READ | GENERIC_WRITE, 8650752u, workInfo);
+         const auto number = [&](uint32_t value) {
+             std::string out(8u, '0');for (unsigned i = 0u; i < 8u; ++i) out[7u-i] = hex[(value >> (i*4u)) & 15u];return out;
+@@ -269,6 +328,7 @@
+ #endif
+     }
+     WriteTestMemoryCard::~WriteTestMemoryCard() = default;
++    void WriteTestMemoryCard::persist() { m_impl->persist(); }
+     std::span<const uint8_t> WriteTestMemoryCard::image() const { return m_impl->bytes; }
+     void WriteTestMemoryCard::program(uint32_t address, std::span<const uint8_t> data)
+     {
+--- a/ps2xRuntime/src/lib/ps2_mc_readonly.h
++++ b/ps2xRuntime/src/lib/ps2_mc_readonly.h
+@@ -16,6 +16,7 @@
+         std::span<const uint8_t> image() const;
+         void program(uint32_t address, std::span<const uint8_t> data);
+         void erase(uint32_t address);
++        void persist();
+     private:
+         struct Impl;
+         std::unique_ptr<Impl> m_impl;
+--- a/ps2xRuntime/src/lib/ps2_iop_host.cpp
++++ b/ps2xRuntime/src/lib/ps2_iop_host.cpp
+@@ -575,6 +575,17 @@
+ 
+ int32_t PS2IopHostAdapter::memoryCard(const ps2x::iop::MemoryCardRequest &request)
+ {
++    if (request.operation == ps2x::iop::MemoryCardOperation::PersistRaw)
++    {
++#if defined(PS2X_RESEARCH_PRIVATE_IO) && PS2X_RESEARCH_PRIVATE_IO
++        if (sio2MemoryCardWritable(request.arguments[0], request.arguments[1]))
++        {
++            m_writeTestCard->persist();
++            return 0;
++        }
++#endif
++        throw ps2x::iop::research::UnimplementedService("MC persistence outside explicit work profile");
++    }
+ #if defined(PS2X_RESEARCH_PRIVATE_IO) && PS2X_RESEARCH_PRIVATE_IO
+     const char *media = std::getenv("PS2X_RESEARCH_MC_MEDIA");
+     if (media && (std::strcmp(media, "readonly-raw8") == 0 || std::strcmp(media, "write-test-raw8") == 0))
+--- a/ps2xIOP/include/ps2x/iop/iop_host.h
++++ b/ps2xIOP/include/ps2x/iop/iop_host.h
+@@ -44,6 +44,7 @@
+         Format,
+         Unformat,
+         Mkdir,
++        PersistRaw,
+     };
+ 
+     struct MemoryCardRequest

@@ -1,0 +1,201 @@
+--- a/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
++++ b/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
+@@ -5944,6 +5944,8 @@
+     std::optional<ae3::host::GlfwPadProbe> padProbe;
+     const char *padProbeOption = std::getenv("PS2X_HOST_PAD_PROBE");
+     int assignedPadSlot = -1;
++    std::string assignedPadGuid;
++    std::optional<ae3::host::InputBindings> inputBindings;
+     if (requireWindowFocus)
+     {
+         const char *slot = std::getenv("PS2X_HOST_CONTROLLER_SLOT");
+@@ -5953,6 +5955,15 @@
+                 throw std::invalid_argument("PS2X_HOST_CONTROLLER_SLOT must be a single controller slot from 1 to 4");
+             assignedPadSlot = slot[0] - '1';
+         }
++        if (const char *guid = std::getenv("PS2X_HOST_CONTROLLER_GUID"))
++        {
++            assignedPadGuid = guid;
++            if (assignedPadSlot < 0 || assignedPadGuid.size() != 32 ||
++                assignedPadGuid.find_first_not_of("0123456789abcdef") != std::string::npos)
++                throw std::invalid_argument("Invalid fixed controller GUID");
++        }
++        if (const char *bindings = std::getenv("PS2X_HOST_INPUT_BINDINGS"))
++            inputBindings.emplace(bindings);
+         padProbe.emplace(padProbeOption && std::strcmp(padProbeOption, "1") == 0);
+     }
+ #endif
+@@ -5976,12 +5987,12 @@
+             // Borrowed strings only: GLFW keeps the GUID and raylib the name in
+             // fixed per-slot arrays. raylib's ready flag is this frame's cached
+             // presence (no device poll); each GLFW query polls presence once.
+-            const auto readGlfw = [assignedPadSlot](int slot) -> ae3::host::GlfwPadView {
++            const auto readGlfw = [&](int slot) -> ae3::host::GlfwPadView {
+                 if ((assignedPadSlot >= 0 && slot != assignedPadSlot) || !IsGamepadAvailable(slot))
+                     return {};
+                 const char *guid = glfwGetJoystickGUID(slot);
+-                if (!guid)
+-                    return {}; // disconnected since raylib's poll
++                if (!guid || (!assignedPadGuid.empty() && assignedPadGuid != guid))
++                    return {};
+                 const char *name = GetGamepadName(slot);
+                 return {true, glfwJoystickIsGamepad(slot) == GLFW_TRUE, name ? name : "", guid};
+             };
+@@ -6021,7 +6032,7 @@
+             };
+             const int selected =
+                 padProbe->sample(IsWindowFocused(), readGlfw, isActive, reportFocus, reportPad, reportSelection);
+-            const ae3::host::ScopedProbeGamepad choose(selected);
++            const ae3::host::ScopedProbeGamepad choose(selected, inputBindings ? &*inputBindings : nullptr);
+             padHost.publishHostInput(acceptLiveInput);
+             return;
+         }
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -40,6 +40,70 @@
+     mapping::HostInput input;
+     const int gamepad = firstGamepad();
+     input.gamepad = gamepad >= 0;
++#if defined(_WIN32) && defined(AE3_HOST_GLFW_PAD_PROBE)
++    if (const auto *bindings = ae3::host::probeBindings)
++    {
++        static_assert(mapping::ButtonCount == ae3::host::InputBindings::Buttons &&
++                      mapping::AxisCount == ae3::host::InputBindings::Axes);
++        constexpr int defaultBinding = ae3::host::InputBindings::Default;
++        constexpr int keyboardButtons[][2] = {
++            {KEY_UP}, {KEY_DOWN}, {KEY_LEFT}, {KEY_RIGHT},
++            {KEY_X, KEY_SPACE}, {KEY_C, KEY_ESCAPE}, {KEY_Z, KEY_KP_0}, {KEY_V, KEY_KP_1},
++            {KEY_Q}, {KEY_E}, {KEY_LEFT_SHIFT}, {KEY_RIGHT_SHIFT}, {KEY_ENTER}, {KEY_TAB},
++            {KEY_LEFT_CONTROL}, {KEY_RIGHT_CONTROL}};
++        constexpr int keyboardAxes[][2] = {{KEY_A, KEY_D}, {KEY_W, KEY_S}, {KEY_J, KEY_L}, {KEY_I, KEY_K}};
++        constexpr int gamepadButtons[] = {
++            GAMEPAD_BUTTON_LEFT_FACE_UP, GAMEPAD_BUTTON_LEFT_FACE_DOWN,
++            GAMEPAD_BUTTON_LEFT_FACE_LEFT, GAMEPAD_BUTTON_LEFT_FACE_RIGHT,
++            GAMEPAD_BUTTON_RIGHT_FACE_DOWN, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT,
++            GAMEPAD_BUTTON_RIGHT_FACE_LEFT, GAMEPAD_BUTTON_RIGHT_FACE_UP,
++            GAMEPAD_BUTTON_LEFT_TRIGGER_1, GAMEPAD_BUTTON_RIGHT_TRIGGER_1,
++            GAMEPAD_BUTTON_LEFT_TRIGGER_2, GAMEPAD_BUTTON_RIGHT_TRIGGER_2,
++            GAMEPAD_BUTTON_MIDDLE_RIGHT, GAMEPAD_BUTTON_MIDDLE_LEFT,
++            GAMEPAD_BUTTON_LEFT_THUMB, GAMEPAD_BUTTON_RIGHT_THUMB};
++        constexpr int gamepadAxes[] = {
++            GAMEPAD_AXIS_LEFT_X, GAMEPAD_AXIS_LEFT_Y, GAMEPAD_AXIS_RIGHT_X, GAMEPAD_AXIS_RIGHT_Y};
++
++        for (int button = 0; button < mapping::ButtonCount; ++button)
++        {
++            const int key = bindings->keyboard(button);
++            if (key == defaultBinding)
++            {
++                const auto &defaults = keyboardButtons[button];
++                input.key[button] = IsKeyDown(defaults[0]) || (defaults[1] && IsKeyDown(defaults[1]));
++            }
++            else
++                input.key[button] = key != 0 && IsKeyDown(key);
++            if (input.gamepad)
++            {
++                const int configured = bindings->gamepadButton(button);
++                const int host = configured == defaultBinding ? gamepadButtons[button] : configured;
++                input.gamepadButton[button] = host != 0 && IsGamepadButtonDown(gamepad, host);
++            }
++        }
++        for (int axis = 0; axis < mapping::AxisCount; ++axis)
++        {
++            const auto held = [&](int direction) {
++                const int configured = bindings->keyboard(mapping::ButtonCount + 2 * axis + direction);
++                const int key = configured == defaultBinding ? keyboardAxes[axis][direction] : configured;
++                return key != 0 && IsKeyDown(key);
++            };
++            input.keyAxis[axis] = static_cast<int8_t>(static_cast<int>(held(1)) - static_cast<int>(held(0)));
++            if (input.gamepad)
++            {
++                const int configured = bindings->gamepadAxis(axis);
++                if (configured == defaultBinding)
++                    input.gamepadAxis[axis] = GetGamepadAxisMovement(gamepad, gamepadAxes[axis]);
++                else if (configured > 0)
++                    input.gamepadAxis[axis] = GetGamepadAxisMovement(gamepad, configured - 1);
++                else if (configured < 0)
++                    input.gamepadAxis[axis] = -GetGamepadAxisMovement(gamepad, -configured - 1);
++            }
++        }
++        mapping::compose(input, data);
++        return true;
++    }
++#endif
+     if (input.gamepad)
+     {
+         const struct { mapping::Button button; int raylib; } buttons[] = {
+--- a/ps2xRuntime/src/lib/host_glfw_pad_probe.h
++++ b/ps2xRuntime/src/lib/host_glfw_pad_probe.h
+@@ -17,6 +17,8 @@
+ // the selection actually changes, so steady state neither copies nor allocates.
+ 
+ #include <array>
++#include <charconv>
++#include <stdexcept>
+ #include <cstring>
+ #include <optional>
+ #include <string>
+@@ -28,16 +30,62 @@
+ inline constexpr int UseLegacyPad = -2;
+ inline thread_local int probeGamepad = UseLegacyPad;
+ 
++class InputBindings
++{
++public:
++    // Wire order follows the pad button and axis enums. -99 retains the default; 0 unbinds.
++    static constexpr int Default = -99;
++    static constexpr int Buttons = 16, Axes = 4;
++    static constexpr int KeyboardCount = Buttons + 2 * Axes;
++    static constexpr int Count = KeyboardCount + Buttons + Axes;
++
++    explicit InputBindings(const char *wire)
++    {
++        const char *end = wire + std::strlen(wire);
++        for (int index = 0; index < Count; ++index)
++        {
++            int value = 0;
++            const auto [next, error] = std::from_chars(wire, end, value);
++            if (error != std::errc{} || (index + 1 == Count ? next != end : next == end || *next != ','))
++                throw std::invalid_argument("Invalid PS2X_HOST_INPUT_BINDINGS");
++            if (value != Default &&
++                (index < KeyboardCount ? value < 0 || value > 348 || value == 256 || value == 300
++                 : index < KeyboardCount + Buttons ? value < 0 || value > 17
++                 : value < -4 || value > 4))
++                throw std::invalid_argument("Host input binding is outside its supported range");
++            m_values[index] = value;
++            wire = next;
++            if (wire != end)
++                ++wire;
++        }
++    }
++
++    int keyboard(int index) const noexcept { return m_values[index]; }
++    int gamepadButton(int index) const noexcept { return m_values[KeyboardCount + index]; }
++    int gamepadAxis(int index) const noexcept { return m_values[KeyboardCount + Buttons + index]; }
++
++private:
++    std::array<int, Count> m_values{};
++};
++
++inline thread_local const InputBindings *probeBindings = nullptr;
++
+ class ScopedProbeGamepad
+ {
+ public:
+-    explicit ScopedProbeGamepad(int selected) noexcept : m_previous(std::exchange(probeGamepad, selected)) {}
+-    ~ScopedProbeGamepad() { probeGamepad = m_previous; }
++    explicit ScopedProbeGamepad(int selected, const InputBindings *bindings = nullptr) noexcept
++        : m_previous(std::exchange(probeGamepad, selected)), m_bindings(std::exchange(probeBindings, bindings)) {}
++    ~ScopedProbeGamepad()
++    {
++        probeGamepad = m_previous;
++        probeBindings = m_bindings;
++    }
+     ScopedProbeGamepad(const ScopedProbeGamepad &) = delete;
+     ScopedProbeGamepad &operator=(const ScopedProbeGamepad &) = delete;
+ 
+ private:
+     int m_previous;
++    const InputBindings *m_bindings;
+ };
+ 
+ // Borrowed view of one slot, valid only during the current sample() call.

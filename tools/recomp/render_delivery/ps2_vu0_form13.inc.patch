@@ -1,0 +1,128 @@
+diff --git a/ps2_vu0_form13.inc b/ps2_vu0_form13.inc
+--- a/ps2_vu0_form13.inc
++++ b/ps2_vu0_form13.inc
+@@ -24,12 +24,55 @@ const auto tryVu0Form13 = [&]() -> bool {
+     static constexpr uint8_t kTarget[13] = {0u, 2u, 5u, 4u, 4u, 4u, 4u, 1u, 4u, 4u, 4u, 3u, 5u};
+     static constexpr uint32_t kReadyOffset[4] = {4u, 11u, 5u, 15u};
+     static constexpr uint32_t kSequenceOffset[4] = {1u, 7u, 2u, 11u};
++    struct Form13Step
++    {
++        uint8_t left, right, broadcast, target;
++        Ps2VuForm13Operation operation;
++    };
++    using Form13Steps = std::array<Form13Step, 11>;
++    const auto decodeSteps = [](const uint32_t (&body)[26],
++                                const uint8_t (&registers)[4]) consteval {
++        Form13Steps steps{};
++        size_t index = 0u;
++        for (size_t pair = 0u; pair < 13u; ++pair)
++        {
++            const uint32_t upper = body[2u * pair + 1u];
++            const uint8_t target = kTarget[pair];
++            if (target == 5u)
++            {
++                if (upper != 0x000002ffu)
++                    throw "Form13 no-write pair must be a NOP";
++                continue;
++            }
++            const uint32_t function = upper & 63u;
++            const uint32_t fd = (upper >> 6u) & 31u;
++            const bool writesAcc = function >= 0x3cu;
++            const uint32_t operation = writesAcc ? (fd << 2u) | (upper & 3u) : function;
++            const bool multiply = operation >= 0x18u && operation <= 0x1bu;
++            const bool multiplyAdd = operation >= 0x08u && operation <= 0x0bu;
++            if (((upper >> 21u) & 15u) != 15u || (!multiply && !multiplyAdd) ||
++                writesAcc != (target == 4u) || (!writesAcc && fd != registers[target]) ||
++                index == steps.size())
++                throw "Unsupported Form13 FMAC step";
++            steps[index++] = {static_cast<uint8_t>((upper >> 11u) & 31u),
++                              static_cast<uint8_t>((upper >> 16u) & 31u),
++                              static_cast<uint8_t>(operation & 3u), target,
++                              multiply ? Ps2VuForm13Operation::Multiply :
++                                         Ps2VuForm13Operation::MultiplyAdd};
++        }
++        if (index != steps.size())
++            throw "Incorrect Form13 FMAC step count";
++        return steps;
++    };
++    static constexpr Form13Steps kSteps0088 = decodeSteps(kWords0088, kRegs0088);
++    static constexpr Form13Steps kSteps0cd0 = decodeSteps(kWords0cd0, kRegs0cd0);
+     if (m_unit != Unit::VU0)
+         return false;
+     const uint32_t *words = nullptr;
+     const uint8_t *regs = nullptr;
+-    if (m_state.pc == 0x88u) { words = kWords0088; regs = kRegs0088; }
+-    if (m_state.pc == 0xcd0u) { words = kWords0cd0; regs = kRegs0cd0; }
++    const Form13Steps *steps = nullptr;
++    if (m_state.pc == 0x88u) { words = kWords0088; regs = kRegs0088; steps = &kSteps0088; }
++    if (m_state.pc == 0xcd0u) { words = kWords0cd0; regs = kRegs0cd0; steps = &kSteps0cd0; }
+     if (!words)
+         return false;
+     // Full VU0 code memory only (end pc stays inside the image; no wrap handling needed).
+@@ -81,46 +124,29 @@ const auto tryVu0Form13 = [&]() -> bool {
+     std::memcpy(acc.data(), m_state.acc, 16);
+     uint8_t accOverflow = m_state.accOverflow;
+     uint32_t mac = m_state.mac, status = m_state.status;
+-    for (uint32_t k = 0; k < 13u; ++k)
+     {
+-        if (kTarget[k] == 5u)
+-            continue;   // upper NOP: no writer and no flag entry
+-        const uint32_t upper = words[2u * k + 1u];
+-        Ps2VuFmacState arithmetic;
+-        arithmetic.left = read((upper >> 11) & 31u);
+-        arithmetic.right = read((upper >> 16) & 31u);
+-        arithmetic.accumulator = acc;   // ACC forwarded after one cycle
+-        std::memcpy(&arithmetic.q, &m_state.q, 4);
+-        std::memcpy(&arithmetic.i, &m_state.i, 4);
+-        arithmetic.accOverflow = accOverflow;
+-        if (!Ps2VuFmacCalculate(upper, arithmetic))
+-            return false;
+-        // updateFmacFlags for dest xyzw, then the flag commit at issue + 4, in issue order.
+-        uint32_t entryMac = 0u, entryStatus = 0u;
+-        for (uint32_t component = 0; component < 4u; ++component)
+-        {
+-            const uint32_t lane = 8u >> component, bit = laneForComponent(component);
+-            uint32_t flags = 0u;
+-            for (uint32_t flag = 0; flag < 4u; ++flag)
+-                if (arithmetic.mac & (lane << (4u * flag)))
+-                    flags |= 1u << flag;
+-            if (flags & 1u) entryMac |= bit;
+-            if (flags & 2u) entryMac |= bit << 4;
+-            if (flags & 4u) entryMac |= bit << 8;
+-            if (flags & 8u) entryMac |= bit << 12;
+-            entryStatus |= flags;
+-        }
+-        const uint32_t extraSticky = arithmetic.sticky & ~arithmetic.current;
+-        const uint32_t current = entryStatus & 0xFu;
+-        mac = entryMac;
+-        status = (status & 0xFF0u) | current | ((current | extraSticky) << 6);
+-        if (kTarget[k] == 4u)
++        // No host callback or guest mutation runs in this arithmetic sequence.
++        // The original MXCSR is restored before publishing the end state below.
++        const Ps2VuForm13Rounding rounding;
++        for (const auto &step : *steps)
+         {
+-            acc = arithmetic.result;
+-            accOverflow = arithmetic.accOverflow;
++            Ps2VuFmacState arithmetic;
++            arithmetic.left = read(step.left);
++            arithmetic.right.fill(read(step.right)[step.broadcast]);
++            arithmetic.accumulator = acc;   // ACC forwarded after one cycle
++            arithmetic.accOverflow = accOverflow;
++            Ps2VuFmacCalculateForm13(step.operation, step.target == 4u, arithmetic);
++            // FMAC already packs the same XYZW lane bits. Sticky includes current.
++            mac = arithmetic.mac;
++            status = (status & 0xFF0u) | arithmetic.current | (arithmetic.sticky << 6u);
++            if (step.target == 4u)
++            {
++                acc = arithmetic.result;
++                accOverflow = arithmetic.accOverflow;
++            }
++            else
++                slots[step.target] = arithmetic.result;
+         }
+-        else
+-            slots[kTarget[k]] = arithmetic.result;
+     }
+ 
+     // Commit the end state of run() after E, delay slot and drain.

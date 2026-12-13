@@ -1,0 +1,32 @@
+--- a/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
++++ b/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
+@@ -5943,8 +5943,18 @@
+     // PS2X_HOST_PAD_PROBE=1 only adds the focus/slot/selection log lines.
+     std::optional<ae3::host::GlfwPadProbe> padProbe;
+     const char *padProbeOption = std::getenv("PS2X_HOST_PAD_PROBE");
++    int assignedPadSlot = -1;
+     if (requireWindowFocus)
++    {
++        const char *slot = std::getenv("PS2X_HOST_CONTROLLER_SLOT");
++        if (slot)
++        {
++            if (slot[0] < '1' || slot[0] > '0' + ae3::host::RaylibPadSlots || slot[1] != '\0')
++                throw std::invalid_argument("PS2X_HOST_CONTROLLER_SLOT must be a single controller slot from 1 to 4");
++            assignedPadSlot = slot[0] - '1';
++        }
+         padProbe.emplace(padProbeOption && std::strcmp(padProbeOption, "1") == 0);
++    }
+ #endif
+ 
+     const auto publishHostPad = [&]
+@@ -5966,8 +5976,8 @@
+             // Borrowed strings only: GLFW keeps the GUID and raylib the name in
+             // fixed per-slot arrays. raylib's ready flag is this frame's cached
+             // presence (no device poll); each GLFW query polls presence once.
+-            const auto readGlfw = [](int slot) -> ae3::host::GlfwPadView {
+-                if (!IsGamepadAvailable(slot))
++            const auto readGlfw = [assignedPadSlot](int slot) -> ae3::host::GlfwPadView {
++                if ((assignedPadSlot >= 0 && slot != assignedPadSlot) || !IsGamepadAvailable(slot))
+                     return {};
+                 const char *guid = glfwGetJoystickGUID(slot);
+                 if (!guid)

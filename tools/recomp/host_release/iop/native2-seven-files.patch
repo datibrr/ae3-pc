@@ -1,0 +1,767 @@
+--- a/ps2xIOP/src/emulator/core/iop_kernel.cpp
++++ b/ps2xIOP/src/emulator/core/iop_kernel.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <cstdlib>
++#include <iterator>
+ #include <limits>
+ #include <sstream>
+ #include <utility>
+@@ -158,10 +160,12 @@
+         m_wakeCacheValid = false;
+         m_nextWake = 0u;
+         m_readyQueues.clear();
++        m_reusableReadyQueue = {};
+         m_preemptFrontThread = 0;
+         m_irqReschedule = false;
+         m_semaphores.clear();
+         m_rpcQueues.clear();
++        m_activeRpcQueueCount = 0u;
+         m_mailboxes.clear();
+         m_eventFlags.clear();
+         m_nextThreadId = 1;
+@@ -1291,6 +1295,7 @@
+         worker.cpu.pendingLoad = false;
+         makeReady(worker);
+         item.active = true;
++        ++m_activeRpcQueueCount;
+         item.sleeping = false;
+         item.instructionsLeft = instructionBudget;
+         item.deadline = deadline;
+@@ -1299,10 +1304,14 @@
+ 
+     std::optional<uint32_t> IopKernel::activeRpcQueue(const IopCpuState &cpu) const
+     {
++        if (m_activeRpcQueueCount == 0u)
++            return std::nullopt;
+         for (const auto &[queue, item] : m_rpcQueues)
+         {
++            if (!item.active)
++                continue;
+             const auto thread = m_threads.find(item.threadId);
+-            if (item.active && thread != m_threads.end() && &cpu == &thread->second.cpu)
++            if (thread != m_threads.end() && &cpu == &thread->second.cpu)
+             {
+                 if (item.generation != m_generation)
+                     throw research::UnimplementedService("SIF queue: stale active worker generation");
+@@ -1319,7 +1328,20 @@
+             return;
+         RpcQueue &item = m_rpcQueues.at(*queue);
+         if (!isCurrentThreadCpu(cpu) || item.instructionsLeft == 0u || currentCycle >= item.deadline)
+-            throw research::UnimplementedService("SIF queue: worker CPU ownership or bounded execution budget exhausted");
++        {
++            const char *diagnose = std::getenv("PS2X_RESEARCH_IOP_RPC_WORKER_DIAG");
++            if (!diagnose || diagnose[0] != '1' || diagnose[1] != '\0')
++                throw research::UnimplementedService("SIF queue: worker CPU ownership or bounded execution budget exhausted");
++            std::ostringstream detail;
++            detail << "SIF queue: worker CPU ownership or bounded execution budget exhausted"
++                   << " owner=" << isCurrentThreadCpu(cpu) << " left=" << item.instructionsLeft
++                   << " cycle=" << currentCycle << " deadline=" << item.deadline
++                   << " thread=" << item.threadId << std::hex << " pc=0x" << cpu.pc
++                   << " ra=0x" << cpu.gpr[31] << " gp=0x" << cpu.gpr[28] << " sp=0x" << cpu.gpr[29];
++            for (uint32_t reg = 2u; reg <= 23u; ++reg)
++                detail << " r" << std::dec << reg << "=0x" << std::hex << cpu.gpr[reg];
++            throw research::UnimplementedService(detail.str());
++        }
+         --item.instructionsLeft;
+     }
+ 
+@@ -1334,6 +1356,7 @@
+         cpu.stopped = false;
+         setThreadState(*m_currentThread, IopThreadState::Sleep);
+         item.active = false;
++        --m_activeRpcQueueCount;
+         item.sleeping = true;
+         m_memory.write32(queue + 4u, 0u);
+     }
+@@ -1357,13 +1380,22 @@
+         cpu.yielded = true;
+     }
+ 
++    IopKernel::ReadyQueues::iterator IopKernel::retireReadyQueue(ReadyQueues::iterator queue)
++    {
++        if (!m_reusableReadyQueue.empty())
++            return m_readyQueues.erase(queue);
++        const auto next = std::next(queue);
++        m_reusableReadyQueue = m_readyQueues.extract(queue);
++        return next;
++    }
++
+     void IopKernel::removeReady(int id)
+     {
+         for (auto it = m_readyQueues.begin(); it != m_readyQueues.end();)
+         {
+             std::erase(it->second, id);
+             if (it->second.empty())
+-                it = m_readyQueues.erase(it);
++                it = retireReadyQueue(it);
+             else
+                 ++it;
+         }
+@@ -1382,11 +1414,21 @@
+     {
+         removeReady(thread.id);
+         setThreadState(thread, IopThreadState::Ready);
+-        auto &queue = m_readyQueues[thread.priority];
++        auto queue = m_readyQueues.lower_bound(thread.priority);
++        if (queue == m_readyQueues.end() || queue->first != thread.priority)
++        {
++            if (m_reusableReadyQueue.empty())
++                queue = m_readyQueues.try_emplace(queue, thread.priority);
++            else
++            {
++                m_reusableReadyQueue.key() = thread.priority;
++                queue = m_readyQueues.insert(queue, std::move(m_reusableReadyQueue));
++            }
++        }
+         if (front)
+-            queue.push_front(thread.id);
++            queue->second.push_front(thread.id);
+         else
+-            queue.push_back(thread.id);
++            queue->second.push_back(thread.id);
+     }
+ 
+     void IopKernel::preemptCurrent(IopCpuState &cpu)
+@@ -1436,7 +1478,7 @@
+             const int id = queue->second.front();
+             queue->second.pop_front();
+             if (queue->second.empty())
+-                m_readyQueues.erase(queue);
++                retireReadyQueue(queue);
+             const auto found = m_threads.find(id);
+             if (found == m_threads.end() || found->second.state != IopThreadState::Ready)
+                 continue;
+--- a/ps2xIOP/src/emulator/core/iop_kernel.h
++++ b/ps2xIOP/src/emulator/core/iop_kernel.h
+@@ -98,6 +98,7 @@
+         void enqueueRpcCall(uint32_t queue, uint32_t function, uint32_t fno,
+                             uint32_t buffer, uint32_t bytes, uint32_t gp,
+                             uint32_t instructionBudget, uint64_t deadline);
++        [[nodiscard]] bool hasActiveRpcCalls() const noexcept { return m_activeRpcQueueCount != 0u; }
+         [[nodiscard]] std::optional<uint32_t> activeRpcQueue(const IopCpuState &cpu) const;
+         void accountRpcInstruction(const IopCpuState &cpu, uint64_t currentCycle);
+         void finishRpcCall(uint32_t queue, IopCpuState &cpu);
+@@ -165,7 +166,10 @@
+             std::deque<int> waiters;
+         };
+ 
++        using ReadyQueues = std::map<uint32_t, std::deque<int>>;
++
+         void setThreadState(IopThread &thread, IopThreadState state) noexcept;
++        ReadyQueues::iterator retireReadyQueue(ReadyQueues::iterator queue);
+         void makeReady(IopThread &thread, bool front = false);
+         void removeReady(int id);
+         void preemptCurrent(IopCpuState &cpu);
+@@ -180,11 +184,12 @@
+         std::optional<Alarm> m_alarm;
+         IopMemory &m_memory;
+         std::map<int, IopThread> m_threads;
+-        std::map<uint32_t, std::deque<int>> m_readyQueues;
++        ReadyQueues m_readyQueues;
+         int m_preemptFrontThread = 0;
+         bool m_irqReschedule = false;
+         std::map<int, Semaphore> m_semaphores;
+         std::map<uint32_t, RpcQueue> m_rpcQueues;
++        size_t m_activeRpcQueueCount = 0u;
+         std::map<int, EventFlag> m_eventFlags;
+         uint32_t m_nextThreadId = 1;
+         uint32_t m_nextSemaphoreId = 1;
+@@ -200,5 +205,7 @@
+         // Set only through the central Dead transition. A full cleanup or
+         // reset clears this instance-owned conservative work marker.
+         bool m_cleanupMayBeNeeded = false;
++        // Keep one empty queue node outside the active priorities for later reuse.
++        ReadyQueues::node_type m_reusableReadyQueue;
+     };
+ }
+--- a/ps2xIOP/src/emulator/core/iop_sio2.h
++++ b/ps2xIOP/src/emulator/core/iop_sio2.h
+@@ -180,7 +180,10 @@
+                 if (!image.empty())
+                 {
+                     if (blockBytes > 512u) fail("bounded memory-card DMA block size", blockBytes);
+-                    completeReadOnlyCard(port, block, logicalInput, logicalOutput, image);
++                    if (m_wireObserver)
++                        completeCardDmaTraced(port, block, logicalInput, logicalOutput, image);
++                    else
++                        completeReadOnlyCard(port, block, logicalInput, logicalOutput, image);
+                 }
+                 else
+                 {
+@@ -449,6 +452,35 @@
+                     pad.motorMap[0], pad.motorMap[1], pad.motors[0], pad.motors[1]};
+         }
+ 
++        void completeCardDmaTraced(uint32_t port, std::span<const uint8_t> block,
++                                   uint32_t inputLength, uint32_t outputLength, std::span<const uint8_t> image)
++        {
++            WireEvent event;
++            event.descriptor = m_send3[m_descriptor];
++            event.index = static_cast<uint32_t>(m_descriptor);
++            event.length = inputLength;
++            event.send1 = m_send1[port];
++            event.send2 = m_send2[port];
++            event.ctrl = m_ctrl;
++            event.fifoBefore = m_output.size();
++            std::copy_n(block.begin(), std::min<size_t>(event.tx.size(), inputLength), event.tx.begin());
++            const auto publish = [&]() noexcept
++            {
++                event.recv1 = m_recv1;
++                event.fifoAfter = m_output.size();
++                if (event.fifoAfter >= event.fifoBefore)
++                {
++                    event.replyBytes = std::min(event.fifoAfter - event.fifoBefore, event.rx.size());
++                    for (size_t i = 0u; i < event.replyBytes; ++i)
++                        event.rx[i] = m_output[event.fifoBefore + i];
++                }
++                m_wireObserver(m_wireOwner, event);
++            };
++            try { completeReadOnlyCard(port, block, inputLength, outputLength, image); }
++            catch (...) { event.failed = true; publish(); throw; }
++            publish();
++        }
++
+         void completePadTraced(uint32_t port, uint32_t length)
+         {
+             if (!m_wireObserver)
+--- a/ps2xIOP/src/emulator/core/iop_sio2_wire_trace.h
++++ b/ps2xIOP/src/emulator/core/iop_sio2_wire_trace.h
+@@ -19,9 +19,11 @@
+     {
+         static constexpr uint32_t kLimit = 4096u;
+         bool enabled = false;
++        bool cardOnly = false;
+         uint64_t epoch = 0u, dropped = 0u;
+         uint32_t records = 0u, imports = 0u;
+         uint64_t importsDropped = 0u;
++        std::array<uint64_t, 256> cardCounts{}, cardFailures{};
+ 
+         void finish(const char *reason, const IopSio2WireContext &context) const noexcept
+         {
+@@ -29,6 +31,13 @@
+             std::fprintf(stderr, "[iop:sio2-wire] event=summary reason=%s epoch=%llu records=%u dropped=%llu cycle=%llu owner=%d imports=%u imports_dropped=%llu\n",
+                 reason, static_cast<unsigned long long>(epoch), records,
+                 static_cast<unsigned long long>(dropped), static_cast<unsigned long long>(context.cycle), context.owner, imports, static_cast<unsigned long long>(importsDropped));
++            for (size_t command = 0; command < cardCounts.size(); ++command)
++                if (cardCounts[command] != 0u)
++                    std::fprintf(stderr,
++                        "[iop:sio2-wire] event=card_count epoch=%llu cmd=0x%02zx count=%llu failed=%llu\n",
++                        static_cast<unsigned long long>(epoch), command,
++                        static_cast<unsigned long long>(cardCounts[command]),
++                        static_cast<unsigned long long>(cardFailures[command]));
+         }
+ 
+         void reset(const IopSio2WireContext &context) noexcept
+@@ -36,6 +45,8 @@
+             if (!enabled) return;
+             finish("reset", context);
+             ++epoch; records = 0u; dropped = 0u; imports = 0u; importsDropped = 0u;
++            cardCounts.fill(0u);
++            cardFailures.fill(0u);
+         }
+ 
+         void emitImport(uint16_t ordinal, uint16_t version, const IopSio2WireContext &context) noexcept
+@@ -60,6 +71,17 @@
+         void emit(const IopSio2::WireEvent &event, const IopSio2WireContext &context) noexcept
+         {
+             if (!enabled) return;
++            // Card commands start with 0x81, including commands rejected by
++            // the device. Pad polling must not use the card trace budget.
++            const bool isCard = event.length >= 2u && event.tx[0] == 0x81u;
++            if (cardOnly && !isCard)
++                return;
++            if (isCard)
++            {
++                ++cardCounts[event.tx[1]];
++                if (event.failed)
++                    ++cardFailures[event.tx[1]];
++            }
+             if (records == kLimit)
+             {
+                 if (dropped++ == 0u)
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -450,7 +450,8 @@
+             const char *dbcFlag = std::getenv("PS2X_RESEARCH_DBC_TRACE");
+             dbcTrace.enabled = dbcFlag && std::strcmp(dbcFlag, "1") == 0;
+             const char *wireFlag = std::getenv("PS2X_RESEARCH_SIO2_WIRE_TRACE");
+-            sio2WireTrace.enabled = wireFlag && std::strcmp(wireFlag, "1") == 0;
++            sio2WireTrace.cardOnly = wireFlag && std::strcmp(wireFlag, "card") == 0;
++            sio2WireTrace.enabled = sio2WireTrace.cardOnly || (wireFlag && std::strcmp(wireFlag, "1") == 0);
+             if (sio2WireTrace.enabled)
+                 memory.sio2().attachWireObserver(this, [](void *owner, const IopSio2::WireEvent &event) noexcept
+                 {
+@@ -1596,7 +1597,8 @@
+                 ++scanMeasurement.stepCalls;
+             kernel.requireNoExpiredAlarm(totalCycles);
+             rpc.requirePendingBudget(totalCycles, kernel.generation());
+-            kernel.accountRpcInstruction(cpu, totalCycles);
++            if (kernel.hasActiveRpcCalls())
++                kernel.accountRpcInstruction(cpu, totalCycles);
+             if (const auto auth = secrAuthFrames.find(kernel.currentThreadId()); auth != secrAuthFrames.end() && kernel.isCurrentThreadCpu(cpu))
+             {
+                 if (totalCycles > auth->second.deadline || auth->second.instructionsLeft == 0u)
+@@ -1718,7 +1720,7 @@
+             activeCpu = &cpu;
+             // A queued RPC remains a raw contract across every scheduler slice.
+             std::optional<IopMemory::RawRpcCallGuard> rawContext;
+-            const auto queue = kernel.activeRpcQueue(cpu);
++            const auto queue = kernel.hasActiveRpcCalls() ? kernel.activeRpcQueue(cpu) : std::nullopt;
+             const bool nativeModuleContext = isNativeModuleServiceCpu(cpu);
+             if (queue || nativeModuleContext)
+                 rawContext.emplace(memory);
+@@ -1909,15 +1911,24 @@
+                 0x50,0x06,0xb0,0xdd,0x65,0x0f,0xa4,0x16,0xd0,0x3a,0x55,0x9b,0xc8,0xe3,0xba,0xe8,
+                 0xa7,0xae,0x95,0xbe,0x81,0xf3,0xe4,0xf3,0xfd,0x9b,0xd5,0x24,0xfa,0x27,0xe0,0x00};
+             const auto server = rpc.serverSource(0x80000400u);
+-            const bool originalMcRead = (((fno == 1u || fno == 3u || fno == 5u || fno == 6u) && bytes == 48u) ||
++            // A confirmed Format on the writable private copy is a
++            // file-system write. It exceeds the generic 100k research budget.
++            const bool originalMcCall = (((fno == 1u || fno == 3u || fno == 5u || fno == 6u || fno == 0x10u) && bytes == 48u) ||
+                 ((fno == 2u || fno == 13u) && bytes == 1044u)) && server &&
+                 server->function == function && server->gp == gp &&
+                 rpc.hasSourceBoundServer(0x80000400u, mcservSha, *this);
+             const auto *cardHost = dynamic_cast<IopSio2MemoryCardHost *>(&host);
+-            const bool originalMcWrite = originalMcRead && (fno == 2u || fno == 3u || fno == 6u) &&
++            const bool originalMcWrite = originalMcCall && (fno == 2u || fno == 3u || fno == 6u || fno == 0x10u) &&
+                 cardHost && cardHost->sio2MemoryCardWritable(0u, 0u);
++            const bool originalMcFormat = fno == 0x10u && originalMcWrite;
++            // The original blank-card survey reads two pages per erase block.
++            // Its first 1777 pages consumed 8M instructions on a 1024-block card.
++            const uint32_t instructionBudget = originalMcFormat ? 24000000u :
++                originalMcWrite ? 8000000u : originalMcCall ? 2000000u : 100000u;
+             kernel.enqueueRpcCall(queue, function, fno, buffer, bytes, gp,
+-                originalMcWrite ? 8000000u : originalMcRead ? 2000000u : 100000u, totalCycles + kIopClockHz);
++                instructionBudget, totalCycles + kIopClockHz);
++            if (originalMcFormat && sio2WireTrace.cardOnly)
++                sio2WireTrace.reset(sio2WireContext());
+             return totalCycles + kIopClockHz;
+         }
+ 
+@@ -2480,6 +2491,16 @@
+                 const uint64_t target = totalCycles + cycles;
+                 kernel.requireNoExpiredAlarm(totalCycles);
+                 rpc.requirePendingBudget(totalCycles, kernel.generation());
++                if (rpc.hasDeferredRawReply() && runDepth == 1u && callDepth == 0u && !activeCpu &&
++                    !servicingDmaInterrupts && !servicingGuestCallbacks && !intrman.interruptContextActive() &&
++                    !memory.rawRpcCallActive() && !loadcore.callbackDispatchActive() &&
++                    reboot.phase() == IopRebootPhase::Running)
++                {
++                    // Let normal EE SIF0 service consume the prior command and
++                    // rearm DMA5. The EE IRQ dispatcher holds any new IRQ5
++                    // until the currently pending/running invocation returns.
++                    rpc.serviceDeferredRawReply();
++                }
+                 while (totalCycles < target)
+                 {
+                     if (scanMeasurement.enabled)
+@@ -3380,7 +3401,7 @@
+ 
+     void IopEmulator::onSifTransfer(const SifTransfer &transfer)
+     {
+-        m_impl->rpc.onSifTransfer(transfer, *m_impl);
++        m_impl->rpc.onSifTransfer(transfer, *m_impl, m_impl->totalCycles);
+     }
+ 
+     uint32_t IopEmulator::allocateMemory(uint32_t size, uint32_t alignment)
+--- a/ps2xIOP/src/emulator/services/iop_rpc.cpp
++++ b/ps2xIOP/src/emulator/services/iop_rpc.cpp
+@@ -111,6 +111,16 @@
+             writer.scalar(key + ".peerReceipt.size", m_peerReceipt->size);
+             writer.bytes(key + ".peerReceipt.bytes", m_peerReceipt->bytes.data(), m_peerReceipt->size);
+         }
++        if (m_deferredRawReply)
++        {
++            const auto &reply = *m_deferredRawReply;
++            writer.scalar(key + ".deferredDbcReply.generation", reply.generation);
++            writer.scalar(key + ".deferredDbcReply.deadline", reply.deadline);
++            writer.scalar(key + ".deferredDbcReply.peer", reply.previous.address);
++            writer.scalar(key + ".deferredDbcReply.receiveAddress", reply.receiveAddress);
++            writer.bytes(key + ".deferredDbcReply.result", reply.result.data(), reply.result.size());
++            writer.bytes(key + ".deferredDbcReply.packet", reply.packet.data(), sizeof(reply.packet));
++        }
+         const std::vector<uint32_t> committed = [&] {
+             std::vector<uint32_t> result(m_committedDmaIds.begin(), m_committedDmaIds.end());
+             std::sort(result.begin(), result.end());
+@@ -207,9 +217,13 @@
+             if (fno == 2u || fno == 13u)
+             {
+                 const char *path = reinterpret_cast<const char *>(words.data()) + 20u;
++                // MCSERV uses the Open RPC with flag 0x40 for Mkdir.
++                // Directory creation is allowed only on the writable port 0 copy.
++                const bool openMode = words[2] == 1u ||
++                    (writable && (words[2] == 0x202u || (words[0] == 0u && words[2] == 0x40u)));
+                 if (words[0] > 1u || words[1] != 0u ||
+                     std::find(path, path + 1024u, '\0') == path + 1024u || path[0] == '\0' ||
+-                    (fno == 2u ? (words[2] != 1u && !(writable && words[2] == 0x202u)) : (words[2] > 1u || words[3] == 0u || words[3] > 10u)))
++                    (fno == 2u ? !openMode : (words[2] > 1u || words[3] == 0u || words[3] > 10u)))
+                     throw research::UnimplementedService("SIF MC read: unsupported port/slot/path/open flags/directory bound");
+                 if (fno == 13u)
+                 {
+@@ -257,6 +271,7 @@
+     {
+         m_servers.clear();
+         m_pendingRawCalls.clear();
++        m_deferredRawReply.reset();
+         m_rpcReplyPool = {};
+         m_rpcIndexedReplyPool = {};
+         m_rpcReplyCursor = 0u;
+@@ -794,7 +809,7 @@
+                 std::array<uint8_t, 128> peerProbe{};
+                 if (!m_host.readGuest(m_eeCommandBuffer, peerProbe.data(), peerProbe.size()))
+                     throw research::UnimplementedService("FILEIO CMD11: missing receive peer");
+-                if (peerProbe[0] != 0u)
++                if (peerProbe[0] != 0u || m_deferredRawReply)
+                 {
+                     setV0(0u); // Original0528 retries; do not accept a DMA ID.
+                     return true;
+@@ -846,6 +861,11 @@
+                 packet[0] = 16u;
+                 packet[1] = 0u;
+                 packet[2] = commandId;
++                if (m_deferredRawReply)
++                {
++                    setV0(0u);
++                    return true;
++                }
+                 if (!m_memory.writeRam(packetAddress, packet.data(), 12u))
+                     throw research::UnimplementedService("FILEIO CMD13: failed original header write");
+                 if (!deliverRawCommandWithReceipt(packet.data(), sizeof(packet)))
+@@ -882,6 +902,11 @@
+                 packet[0] = 24u;
+                 packet[1] = 0u;
+                 packet[2] = commandId;
++                if (m_deferredRawReply)
++                {
++                    setV0(0u);
++                    return true;
++                }
+                 // Original420 updates the caller's first12 bytes before DMA.
+                 // Value/option words remain caller-owned; no readiness seed.
+                 if (!m_memory.writeRam(packetAddress, packet.data(), 12u))
+@@ -1184,6 +1209,8 @@
+     {
+         if (!packet || size < 16u || size > 112u)
+             throw research::UnimplementedService("SIF receipt: invalid packet bounds");
++        if (m_deferredRawReply && packet != m_deferredRawReply->packet.data())
++            throw research::UnimplementedService("SIF raw: later command would overtake deferred DBC reply");
+         if (m_peerReceipt && m_peerReceipt->address != m_eeCommandBuffer)
+             m_peerReceipt.reset();
+         PeerReceipt receipt;
+@@ -1304,7 +1331,7 @@
+         const bool armed = receive.chcr == 0x184u;
+         const bool stopped = receive.chcr == 0x84u || receive.chcr == 0u;
+         if (!armed && !stopped) fail("receive_chcr_unknown");
+-        if (peer[0] != 0u || !armed)
++        if (peer[0] != 0u || !armed || m_deferredRawReply)
+         {
+             // The actual FILE3 stream and directory workers share this
+             // source-bound sender and its original zero-result retry.
+@@ -1320,15 +1347,20 @@
+                 fail("backpressure_sender_unbound");
+             std::array<uint32_t, 12> outgoing{};
+             std::memcpy(outgoing.data(), packet.data(), sizeof(outgoing));
++            // The source-bound FILE3 sender retries open-and-read
++            // completions through the same call as stream and directory.
++            const uint32_t operation = outgoing[5];
++            if (operation != 7u && operation != 10u && operation != 11u)
++                fail("backpressure_file3_operation_unbound");
+             uint32_t peerPhysical = 0u;
+-            if (!stopped || !m_peerReceipt || m_peerReceipt->address != m_eeCommandBuffer ||
++            const bool deferredFront = m_deferredRawReply && armed && peer[0] == 0u;
++            if ((!stopped && !deferredFront) || !m_peerReceipt || m_peerReceipt->address != m_eeCommandBuffer ||
+                 m_peerReceipt->size < 16u || m_peerReceipt->size > kMaxPacketSize ||
+                 !m_host.normalizeGuestAddress(m_eeCommandBuffer, peerPhysical) ||
+                 peerPhysical != (m_eeCommandBuffer & 0x1FFFFFFFu) ||
+                 peerPhysical > 32u * 1024u * 1024u - 128u ||
+                 receive.madr != peerPhysical + ((m_peerReceipt->size + 15u) & ~15u) ||
+                 outgoing[3] != 0u || outgoing[4] != 32u ||
+-                (outgoing[5] != 7u && outgoing[5] != 10u) ||
+                 outgoing[6] == 0u || outgoing[10] > 1u || outgoing[11] != 0u)
+                 fail("backpressure_receipt_or_channel_missing");
+             const auto &receipt = *m_peerReceipt;
+@@ -1414,7 +1446,7 @@
+         return result;
+     }
+ 
+-    void IopRpcBridge::onSifTransfer(const SifTransfer &transfer, IopGuestExecutor &executor)
++    void IopRpcBridge::onSifTransfer(const SifTransfer &transfer, IopGuestExecutor &executor, uint64_t currentCycle)
+     {
+         if (transfer.kind != SifTransferKind::SetDma || transfer.phase != SifTransferPhase::AfterCopy)
+             return;
+@@ -1425,6 +1457,8 @@
+                 throw research::UnimplementedService("SIF CMD2 bootstrap: wrong command DMA attributes");
+             return;
+         }
++        if (m_deferredRawReply)
++            throw research::UnimplementedService("SIF raw: command overlaps deferred DBC reply");
+         const auto fail = [this, &transfer]()
+         {
+             std::ostringstream detail;
+@@ -1669,12 +1703,18 @@
+                     request[0] == 0x3040u && request[1] == boundServer->buffer && request[8] == 1u && request[9] == 48u;
+                 auto *cardHost = dynamic_cast<IopSio2MemoryCardHost *>(&m_host);
+                 const bool memoryCardWritable = cardHost && cardHost->sio2MemoryCardWritable(0u, 0u);
++                // Native PAL Format request at 0x4146f0: 48 bytes in, four bytes out.
++                // Only an explicitly writable copy of the format target may reach MCMAN.
++                const bool memoryCardFormat = memoryCardWritable && boundServer && boundServer->sid == 0x80000400u &&
++                    request[0] == 0x3040u && request[1] == boundServer->buffer && request[8] == 0x10u && request[9] == 48u;
+                 const bool memoryCardWrite = memoryCardWritable && boundServer && boundServer->sid == 0x80000400u &&
+                     request[1] == boundServer->buffer && request[8] == 6u && request[0] == 0x3040u && request[9] == 48u;
+                 const bool memoryCardRead = boundServer && boundServer->sid == 0x80000400u &&
+                     request[1] == boundServer->buffer &&
+                     (((request[8] == 2u || request[8] == 13u) && request[0] == 0x41440u && request[9] == 1044u) ||
+                      ((request[8] == 3u || request[8] == 5u) && request[0] == 0x3040u && request[9] == 48u));
++                const bool memoryCardQueued = memoryCardInit || memoryCardGetInfo || memoryCardRead ||
++                    memoryCardWrite || memoryCardFormat;
+                 // Exact non-default cases of original DBC0310 table2560.
+                 // Every corresponding original EE wrapper requests144/144 bytes.
+                 // 1318 stays strict until its outlying IOP/EE result ABI is resolved.
+@@ -1724,7 +1764,7 @@
+                      !loadFileBuffer && !cdvdInit && !cdvdReady && !cdvdSetMode &&
+                      !cdvdQuery14 && !cdvdStandby && !cdvdError && !cdvdLayerSearch &&
+                      !cdvdReadEe && !cdvdReadIop && !fileIoHandshake &&
+-                     !fileIoOpen && !fileIoClose && !fileIoRead && !memoryCardInit && !memoryCardGetInfo && !memoryCardRead && !memoryCardWrite && !dbcMethod && !dbcData2 && !sg2Commands) ||
++                     !fileIoOpen && !fileIoClose && !fileIoRead && !memoryCardQueued && !dbcMethod && !dbcData2 && !sg2Commands) ||
+                     request[11] != expectedReceive || request[12] != ((sg2Commands || dbcData2) ? 0u : 1u))
+                 {
+                     std::ostringstream detail;
+@@ -1834,9 +1874,9 @@
+                     if (!hasSourceBoundServer(boundServer->sid, originalDbc, executor))
+                         throw research::UnimplementedService("SIF raw direct call: DBC Original hash/text/GP/start binding unavailable");
+                 }
+-                if (boundServer->sid == 0x80000006u || memoryCardInit || memoryCardGetInfo || memoryCardRead || memoryCardWrite || sg2Commands || dbcData2)
+-                {
+-                    // Existing admitted LOADFILE/MC Init/GetInfo and bounded SG2 forms only. Bind the backend to
++                if (boundServer->sid == 0x80000006u || memoryCardQueued || sg2Commands || dbcData2)
++                {
++                    // Bind queued LOADFILE, MC and bounded SG2/DBC forms to
+                     // the original provider, not merely SID/name or a FNO wildcard.
+                     constexpr std::array<uint8_t, 32> originalLoadfile{
+                         0x79,0xdb,0xd7,0x99,0x42,0xcb,0x24,0x1a,0xf3,0x11,0x6b,0x9f,0xfe,0xc4,0x25,0x42,
+@@ -1850,17 +1890,26 @@
+                     constexpr std::array<uint8_t, 32> originalDbc{
+                         0x60,0xbf,0xea,0x7d,0x08,0x77,0xdf,0x3a,0xf3,0x70,0x67,0x66,0x66,0xe5,0xf1,0x04,
+                         0x3b,0x6e,0x71,0x72,0x3f,0xab,0x94,0xcd,0xff,0x79,0x0c,0x19,0xe7,0x5e,0x12,0xe7};
+-                    const auto &originalSource = dbcData2 ? originalDbc : (sg2Commands ? originalSg2 : ((memoryCardInit || memoryCardGetInfo || memoryCardRead || memoryCardWrite) ? originalMcserv : originalLoadfile));
++                    const auto &originalSource = dbcData2 ? originalDbc : (sg2Commands ? originalSg2 : (memoryCardQueued ? originalMcserv : originalLoadfile));
+                     if (!hasSourceBoundServer(boundServer->sid, originalSource, executor) ||
+                         boundServer->queue == 0u || m_pendingRawCalls.contains(boundServer->queue))
+                         throw research::UnimplementedService("SIF queue: Original source/queue binding unavailable or busy");
++                    if (memoryCardFormat)
++                    {
++                        std::array<uint32_t, 2> target{};
++                        if (!m_memory.readRam(boundServer->buffer + 4u, target.data(), sizeof(target)) ||
++                            target[0] != 0u || target[1] != 0u)
++                            throw research::UnimplementedService("SIF MC format: unsupported target port or slot");
++                    }
+                     uint32_t writeAddress = 0u,writeBytes = 0u;
+                     if (memoryCardWrite)
+                     {
++                        // The first save writes the original 52326-byte saru3.ico.
+                         std::array<uint32_t, 12> write{};
+                         uint32_t physical = 0u;
+                         if (!m_memory.readRam(boundServer->buffer, write.data(), sizeof(write)) ||
+-                            static_cast<int32_t>(write[0]) < 0 || write[3] == 0u || write[3] > 10240u ||
++                            static_cast<int32_t>(write[0]) < 0 || write[3] == 0u ||
++                            (write[3] > 10240u && write[3] != 52326u) ||
+                             write[5] != 0u || !m_host.normalizeGuestAddress(write[6], physical) || physical == 0u ||
+                             physical != (write[6] & 0x1FFFFFFFu) || (physical & 15u) != 0u ||
+                             physical >= 32u*1024u*1024u || write[3] > 32u*1024u*1024u - physical)
+@@ -1929,8 +1978,28 @@
+                 if (outputBytes != 0u)
+                 {
+                     std::array<uint8_t, 144> output{};
+-                    if (!m_memory.readRam(returnPointer, output.data(), outputBytes) ||
+-                        !m_host.writeGuest(receiveAddress, output.data(), outputBytes))
++                    if (!m_memory.readRam(returnPointer, output.data(), outputBytes))
++                        throw research::UnimplementedService("SIF raw call: return data copy failed");
++                    // The source-checked DBC handler has already returned. The
++                    // original SIFCMD send queue retains data and RPC_END together.
++                    if (dbcMethod && request[8] == 0x8000131Au && request[12] == 1u &&
++                        outputBytes == output.size() && !dbcReplyReceiveArmed())
++                    {
++                        if (currentCycle > std::numeric_limits<uint64_t>::max() - kIopClockHz ||
++                            receiveAddress > 32u * 1024u * 1024u - output.size() ||
++                            (receiveAddress < m_eeCommandBuffer + 128u &&
++                             m_eeCommandBuffer < receiveAddress + output.size()))
++                            throw research::UnimplementedService("SIF DBC reply: invalid deferred destination or cycle");
++                        DeferredRawReply deferred{};
++                        deferred.generation = m_kernel.generation();
++                        deferred.deadline = currentCycle + kIopClockHz;
++                        deferred.previous = *m_peerReceipt;
++                        deferred.receiveAddress = receiveAddress;
++                        deferred.result = output;
++                        deliverRawReply(request, outputBytes, &deferred);
++                        return;
++                    }
++                    if (!m_host.writeGuest(receiveAddress, output.data(), outputBytes))
+                         throw research::UnimplementedService("SIF raw call: return data copy failed");
+                 }
+             }
+@@ -1998,7 +2067,8 @@
+     }
+ 
+ 
+-    void IopRpcBridge::deliverRawReply(const std::array<uint32_t, 16> &request, uint32_t outputBytes)
++    void IopRpcBridge::deliverRawReply(const std::array<uint32_t, 16> &request, uint32_t outputBytes,
++                                      DeferredRawReply *deferred)
+     {
+     // Original1880/d18/ba4 select a separate indexed pool for flags bit2.
+     // Out-of-range/negative indices fall back to generalb54's ring.
+@@ -2053,12 +2123,79 @@
+         reply[10] = request[9];
+         reply[11] = request[10];
+     }
++    if (deferred)
++    {
++        deferred->packet = reply;
++        m_deferredRawReply = *deferred;
++        return;
++    }
+     if (!deliverRawCommandWithReceipt(reply.data(), sizeof(reply)))
+         throw research::UnimplementedService("SIF raw RPC: reply receive unavailable or EE buffer busy");
+     }
+ 
++    bool IopRpcBridge::dbcReplyReceiveArmed() const
++    {
++        const auto *receiveHost = dynamic_cast<const IopSifCommandReceiveHost *>(&m_host);
++        std::array<uint8_t, 128> peer{};
++        uint32_t physical = 0u;
++        if (!receiveHost || !m_host.normalizeGuestAddress(m_eeCommandBuffer, physical) ||
++            physical == 0u || physical != m_eeCommandBuffer || (physical & 15u) != 0u ||
++            physical > 32u * 1024u * 1024u - peer.size() ||
++            !m_host.readGuest(physical, peer.data(), peer.size()))
++            throw research::UnimplementedService("SIF DBC reply: unavailable aligned receive peer");
++        const auto receive = receiveHost->sifCommandReceiveState();
++        if (receive.qwc != 0u || (receive.control & 1u) == 0u || (receive.enable & 0x10000u) != 0u)
++            throw research::UnimplementedService("SIF DBC reply: invalid receive DMA state");
++
++        // Original SetDChain clears QWC and rearms STR without resetting MADR.
++        if (receive.chcr == 0x184u && peer[0] == 0u)
++            return true;
++
++        // Only the committed, nonterminal FILE3 opcode-7 ACK observed in
++        // Seaside is admitted here. The first size byte may already be clear.
++        std::array<uint32_t, 12> file3Ack{};
++        if (!m_peerReceipt || m_peerReceipt->address != physical ||
++            m_peerReceipt->size != sizeof(file3Ack) ||
++            (receive.chcr != 0x84u && receive.chcr != 0u) ||
++            receive.madr != physical + sizeof(file3Ack))
++            throw research::UnimplementedService("SIF DBC reply: busy receive has no matching FILE3 receipt");
++        const auto &receipt = *m_peerReceipt;
++        std::memcpy(file3Ack.data(), receipt.bytes.data(), sizeof(file3Ack));
++        if (file3Ack[0] != sizeof(file3Ack) || file3Ack[1] != 0u || file3Ack[2] != 1u ||
++            file3Ack[3] != 0u || file3Ack[4] != 32u || file3Ack[5] != 7u ||
++            file3Ack[6] == 0u || file3Ack[7] == 0u || file3Ack[8] != 0u ||
++            file3Ack[9] == 0u || file3Ack[10] != 0u || file3Ack[11] != 0u ||
++            (peer[0] != 0u && peer[0] != receipt.bytes[0]) ||
++            !std::equal(peer.begin() + 1u, peer.begin() + sizeof(file3Ack),
++                        receipt.bytes.begin() + 1u))
++            throw research::UnimplementedService("SIF DBC reply: occupied packet does not match FILE3 ACK");
++        return false;
++    }
++
++    void IopRpcBridge::serviceDeferredRawReply()
++    {
++        const auto &reply = *m_deferredRawReply;
++        if (reply.generation != m_kernel.generation() || reply.generation != m_initGeneration ||
++            m_eeCommandBuffer != reply.previous.address || !m_peerReceipt ||
++            m_peerReceipt->address != reply.previous.address || m_peerReceipt->size != reply.previous.size ||
++            m_peerReceipt->bytes != reply.previous.bytes)
++            throw research::UnimplementedService("SIF DBC reply: deferred peer or generation changed");
++        if (!dbcReplyReceiveArmed())
++            return;
++
++        // The same EE executor owns the readiness check and both writes.
++        // Keep ownership during transport so nested sends cannot pass it.
++        if (!m_host.writeGuest(reply.receiveAddress, reply.result.data(), reply.result.size()) ||
++            !deliverRawCommandWithReceipt(reply.packet.data(), sizeof(reply.packet)))
++            throw research::UnimplementedService("SIF DBC reply: rearmed delivery failed");
++        m_deferredRawReply.reset();
++    }
++
+     void IopRpcBridge::requirePendingBudget(uint64_t currentCycle, uint64_t generation) const
+     {
++        if (m_deferredRawReply &&
++            (m_deferredRawReply->generation != generation || currentCycle >= m_deferredRawReply->deadline))
++            throw research::UnimplementedService("SIF DBC reply: deferred generation or cycle budget expired");
+         for (const auto &[queue, call] : m_pendingRawCalls)
+             if (call.server.generation != generation || currentCycle >= call.deadline)
+                 throw research::UnimplementedService("SIF queued RPC stale/cycle budget: " + call.description);
+@@ -2066,6 +2203,8 @@
+ 
+     uint64_t IopRpcBridge::nextPendingDeadline(uint64_t fallback) const noexcept
+     {
++        if (m_deferredRawReply)
++            fallback = std::min(fallback, m_deferredRawReply->deadline);
+         for (const auto &[queue, call] : m_pendingRawCalls)
+             fallback = std::min(fallback, call.deadline);
+         return fallback;
+@@ -2106,13 +2245,16 @@
+                               (call.server.sid == 0x8000131Fu && call.request[8] == 1u);
+         const auto *originalSource = dbcData2 ? &originalDbc : (sg2Commands ? &originalSg2 : (call.server.sid == 0x80000006u ? &originalLoadfile :
+             (call.server.sid == 0x80000400u && (call.request[8] == 254u || call.request[8] == 1u || call.request[8] == 2u ||
+-                call.request[8] == 3u || call.request[8] == 5u || call.request[8] == 6u || call.request[8] == 13u) ? &originalMcserv : nullptr)));
++                call.request[8] == 3u || call.request[8] == 5u || call.request[8] == 6u || call.request[8] == 13u ||
++                call.request[8] == 0x10u) ? &originalMcserv : nullptr)));
+         const auto server = m_servers.find(call.server.sid);
+         if (m_initGeneration != m_kernel.generation() || call.server.generation != m_kernel.generation() ||
+             server == m_servers.end() || server->second.queue != queue ||
+             server->second.function != call.server.function || server->second.gp != call.server.gp ||
+             originalSource == nullptr || !hasSourceBoundServer(call.server.sid, *originalSource, executor))
+             throw research::UnimplementedService("SIF queued RPC return has stale/foreign source: " + call.description);
++        if (m_deferredRawReply && call.request[12] != 0u)
++            throw research::UnimplementedService("SIF queued RPC completion would overtake deferred DBC reply");
+         if (call.server.sid == 0x80000400u && call.request[8] == 1u &&
+             (call.auxiliaryDataAddress == 0u || call.auxiliaryDmaId == 0u || !call.auxiliaryDmaPolled ||
+              !m_committedDmaIds.contains(call.auxiliaryDmaId) ||
+--- a/ps2xIOP/src/emulator/services/iop_rpc.h
++++ b/ps2xIOP/src/emulator/services/iop_rpc.h
+@@ -123,9 +123,12 @@
+                                                 const IopGuestExecutor *executor = nullptr);
+         [[nodiscard]] bool retrySifInitImport(const IopCpuState &cpu) const noexcept;
+         [[nodiscard]] RpcResult handleRpc(const RpcRequest &request, IopGuestExecutor &executor);
+-        void onSifTransfer(const SifTransfer &transfer, IopGuestExecutor &executor);
++        void onSifTransfer(const SifTransfer &transfer, IopGuestExecutor &executor, uint64_t currentCycle);
+         void removeServersInRange(uint32_t base, uint32_t size);
+-        [[nodiscard]] bool hasPendingCalls() const noexcept { return !m_pendingRawCalls.empty(); }
++        [[nodiscard]] bool hasDeferredRawReply() const noexcept { return m_deferredRawReply.has_value(); }
++        [[nodiscard]] bool hasPendingCalls() const noexcept
++        { return hasDeferredRawReply() || !m_pendingRawCalls.empty(); }
++        void serviceDeferredRawReply();
+         void requirePendingBudget(uint64_t currentCycle, uint64_t generation) const;
+         [[nodiscard]] uint64_t nextPendingDeadline(uint64_t fallback) const noexcept;
+         [[nodiscard]] std::string pendingCallDescription(uint32_t queue) const;
+@@ -139,7 +142,9 @@
+         void writeResearchObservation(ps2x::research::ObservationWriter &writer, std::string_view prefix) const;
+ 
+     private:
+-        void deliverRawReply(const std::array<uint32_t, 16> &request, uint32_t outputBytes);
++        struct DeferredRawReply;
++        void deliverRawReply(const std::array<uint32_t, 16> &request, uint32_t outputBytes,
++                             DeferredRawReply *deferred = nullptr);
+         [[nodiscard]] uint32_t sendCommandWithCallback(IopCpuState &cpu, const IopGuestExecutor *executor);
+         [[nodiscard]] bool dispatchSifInit(uint16_t ordinal, IopCpuState &cpu);
+         struct InitCall
+@@ -211,6 +216,17 @@
+             std::array<uint8_t, 112> bytes{};
+         };
+         std::optional<PeerReceipt> m_peerReceipt;
++        struct DeferredRawReply
++        {
++            uint64_t generation = 0u;
++            uint64_t deadline = 0u;
++            PeerReceipt previous{};
++            uint32_t receiveAddress = 0u;
++            std::array<uint8_t, 144> result{};
++            std::array<uint32_t, 16> packet{};
++        };
++        std::optional<DeferredRawReply> m_deferredRawReply;
++        [[nodiscard]] bool dbcReplyReceiveArmed() const;
+         [[nodiscard]] bool deliverRawCommandWithReceipt(const void *packet, size_t size);
+         std::unordered_set<uint32_t> m_committedDmaIds;
+     };

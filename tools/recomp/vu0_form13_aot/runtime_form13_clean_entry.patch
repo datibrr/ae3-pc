@@ -1,0 +1,100 @@
+diff --git a/ps2_vu1_core.cpp b/ps2_vu1_core.cpp
+--- a/ps2_vu1_core.cpp
++++ b/ps2_vu1_core.cpp
+@@ -2684,2 +2684,7 @@
+ 
++namespace
++{
++    thread_local VU1Interpreter *freshVu0Scheduler = nullptr;
++}
++
+ VU1Interpreter::StopReason VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
+@@ -2708,2 +2713,4 @@
+     m_state.vf[0][3] = 1.0f;
++    if (m_unit == Unit::VU0 && (m_state.pc == 0x88u || m_state.pc == 0xcd0u))
++        freshVu0Scheduler = this;
+     return run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
+@@ -2732,2 +2739,5 @@
+ {
++    const bool freshScheduler = m_unit == Unit::VU0 && freshVu0Scheduler == this;
++    if (freshScheduler)
++        freshVu0Scheduler = nullptr;
+     const bool idlePrefix = m_unit == Unit::VU1 && research_vu_idle_prefix::owner == this;
+@@ -2837,2 +2847,10 @@
+ 
++    const uint64_t budgetEnd = m_cycle + maxCycles;
++    bool programEnded = false;
++#include "ps2_vu0_form13.inc"
++    // Form13 rejects pending writes and occupancy observations. With those
++    // absent, the pair-entry commit and the exit drain have no work to do.
++    if (m_unit == Unit::VU0 && (m_state.pc == 0x88u || m_state.pc == 0xcd0u) && tryVu0Form13(freshScheduler))
++        return m_state.stoppedByD || m_state.stoppedByT ? StopReason::DebugHalt : StopReason::ProgramEnd;
++
+     // Zero budget or an already ended program: no pair can issue. Empty
+@@ -2866,4 +2884,2 @@
+     StopReason reason = StopReason::BudgetExhausted;
+-    const uint64_t budgetEnd = m_cycle + maxCycles;
+-    bool programEnded = false;
+     bool commitAtPairEntry = true;
+@@ -2883,3 +2899,2 @@
+ #include "ps2_vu0_matrix_whole.inc"
+-#include "ps2_vu0_form13.inc"
+     const auto runPairs = [&](const auto &tryVu1Block)
+@@ -2985,3 +3000,3 @@
+ 
+-            if (m_unit == Unit::VU0 && (m_state.pc == 0x88u || m_state.pc == 0xcd0u) && tryVu0Form13())
++            if (m_unit == Unit::VU0 && (m_state.pc == 0x88u || m_state.pc == 0xcd0u) && tryVu0Form13(false))
+             {
+diff --git a/ps2_vu0_form13.inc b/ps2_vu0_form13.inc
+--- a/ps2_vu0_form13.inc
++++ b/ps2_vu0_form13.inc
+@@ -4,3 +4,3 @@
+ // Everything is computed into locals first; a decline at any point changes no state.
+-const auto tryVu0Form13 = [&]() -> bool {
++const auto tryVu0Form13 = [&](bool freshScheduler) -> bool {
+     static constexpr uint32_t kWords0088[26] = {
+@@ -93,3 +93,4 @@
+         m_state.haltAfterDelaySlot || m_pendingHaltD || m_pendingHaltT || m_xgkick.active ||
+-        vuPipelineOccupancyEnabled() || m_state.cycles != m_cycle || pipelinesPending())
++        vuPipelineOccupancyEnabled() || m_state.cycles != m_cycle ||
++        (!freshScheduler && pipelinesPending()))
+         return false;
+@@ -97,20 +98,23 @@
+         return false;
+-    if (m_cycle == 0u)
++    if (!freshScheduler)
+     {
+-        if (vu0HasReadyAfterZero(m_vfReady) || vu0HasReadyAfterZero(m_viReady) ||
+-            vu0HasReadyAfterZero(m_accReady))
+-            return false;
+-    }
+-    else
+-    {
+-        for (const auto &lanes : m_vfReady)
+-            for (uint64_t ready : lanes)
++        if (m_cycle == 0u)
++        {
++            if (vu0HasReadyAfterZero(m_vfReady) || vu0HasReadyAfterZero(m_viReady) ||
++                vu0HasReadyAfterZero(m_accReady))
++                return false;
++        }
++        else
++        {
++            for (const auto &lanes : m_vfReady)
++                for (uint64_t ready : lanes)
++                    if (ready > m_cycle)
++                        return false;
++            for (uint64_t ready : m_viReady)
+                 if (ready > m_cycle)
+                     return false;
+-        for (uint64_t ready : m_viReady)
+-            if (ready > m_cycle)
+-                return false;
+-        for (uint64_t ready : m_accReady)
+-            if (ready > m_cycle)
+-                return false;
++            for (uint64_t ready : m_accReady)
++                if (ready > m_cycle)
++                    return false;
++        }
+     }

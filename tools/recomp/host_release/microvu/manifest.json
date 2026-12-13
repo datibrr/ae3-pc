@@ -1,0 +1,97 @@
+{
+  "format": 1,
+  "files": {
+    "ae3_microvu.def": "b84b15408d66061708414e59b419b2bc60fa23852e7e33b3aa44e9241d4d93a5",
+    "ae3_microvu_exact_c20_madd.def": "eec3df4dcd94a7c75d8e2e513180fe77a78eb3ea0eee4e7d6d79e566a0468abd",
+    "build.py": "3de556823765d65062d50ec781b73c5b85102243e83968bdf16f08e3cd94b710",
+    "CMakeLists.txt": "1ef975e358b159c5f0ad22206f5cbce9aec551ba49d83a5d0795d984b7ecb995",
+    "README.md": "6ae00d98facd54e24bcecaf785301e5a97466c0edcf237bf088aec1e13f93d66",
+    "recipes.json": "368bf046c97ec0c6c08a3297dcef89df5b87e380edf3dd4b523733ffea11f3d0",
+    "src/abi/ae3_microvu_engine.h": "f1af346f719ffa4857d59b96c4e99c0a8e7dfc984863a6185d1c10b9d96e171e",
+    "src/abi/ae3_microvu_final_v1.h": "663150be3a269b7121b23307405ac7eeffef0ac7d881b1e68a91ffc6c2012872",
+    "src/abi/ae3_microvu_host.h": "05329510d824e97819107a36d358ab925e327ec980ac894f4903dc7555ea8799",
+    "src/arena/ae3_microvu_engine.cpp": "9e151ef80af4f8aab0267bfab0a94878a6424ad1c57aa6e70e9641de5ef1097f",
+    "src/arena/stubs.cpp": "b02cc7a4b8150b65d071deda8e83b734a7139e3f45fce6a104ae54250fc4c285",
+    "src/compose/ae3_microvu_engine.cpp": "f892b5159eae179a540bf44368ea4e2715cd28ba430fe0814dece2badeaeaef2",
+    "src/compose/final_engine.inc": "5e4ad52ede92b99d1ed1a7f4481aff2e756dcba2dc18d734bbd31464ee08700e",
+    "src/engine/ae3_microvu_dll.cpp": "e9411efaa1f5f6ad69afc4c5b769a8298da59b116259b4e8931ad68a0698c288",
+    "src/engine/ae3_microvu_engine.h": "f1af346f719ffa4857d59b96c4e99c0a8e7dfc984863a6185d1c10b9d96e171e",
+    "src/engine/ae3_microvu_final_v1.h": "663150be3a269b7121b23307405ac7eeffef0ac7d881b1e68a91ffc6c2012872",
+    "src/primary_jit_source/microVU.cpp": "d56a99eb66ae7db8df67d2fa644885bbb437bf7e32204a06d6edd4ce691f823b",
+    "src/primary_jit_source/microVU.h": "d49179d0dbbd1ae7187e9740321095939991a4a50a42e70900e8e7d53ff254fa",
+    "src/primary_jit_source/microVU_Alloc.inl": "cb8f4daefc1abdd26a13a736efe911a9a616f472f92aa566b5b5d7c2e3862543",
+    "src/primary_jit_source/microVU_Analyze.inl": "38ecdb2a7ebb93bdc335622a171a69b48bb6d94e2ca39548ac288b0db5598a1d",
+    "src/primary_jit_source/microVU_Branch.inl": "823b2fab0acb9bac209ae89b7335e36b33f4645cdaf9693d48ab4eca4acc464d",
+    "src/primary_jit_source/microVU_Clamp.inl": "b641a91e9b4f6fa820d1bd0e4bbeb75cd1b14798f98cfeecc818831d4e18fbe1",
+    "src/primary_jit_source/microVU_Compile.inl": "aeefc81048279003f8c472735a41c5e15ef19ac6f36703819dc920e9099517de",
+    "src/primary_jit_source/microVU_Execute.inl": "8712dfc72af6d9fb94b8dc55c8b23c20c88064f9dd5d6a4edba9690ad13e8fe4",
+    "src/primary_jit_source/microVU_Flags.inl": "33f79a2ae1a132c26c158c4a749687d55d189986c4e84efb3b5d4968cd206da0",
+    "src/primary_jit_source/microVU_IR.h": "c0553ef3f0e1af6fe9b84ebcb0746a1c269bfbf9442bd2ab6af1c17b2b4230e7",
+    "src/primary_jit_source/microVU_Log.inl": "5cf6592f64f2b5b75b59afe99aff8910a48980139851725332df7ae87692c310",
+    "src/primary_jit_source/microVU_Lower.inl": "7ae79cc2a72f39014920bec73645cbfeeb8e1591050a425ca4aba377f1e6c562",
+    "src/primary_jit_source/microVU_Misc.h": "6a208f4becacc2bab146400f9bd224cd8c116f18edd29bca38b8b057c9617612",
+    "src/primary_jit_source/microVU_Misc.inl": "940a0ed6b4d3678b315a14911c8e02ebe8a66b13ec85c499417a24ddf4597f05",
+    "src/primary_jit_source/microVU_Profiler.h": "4187cbf560fd38e3c428f80cec3e0625503d1128dd70ce430ce99926f0f03c7b",
+    "src/primary_jit_source/microVU_Tables.inl": "1b999974620a04ac3bf954ff650094218f3fdf1f840c07031de417f347d3a5ca",
+    "src/primary_jit_source/microVU_Upper.inl": "21a84e2ad09a66b1b4c71f37e15862af6af075f924c3ccd2fe427a479d9659fa",
+    "src/secondary_jit/abi/ae3_microvu_engine.h": "f1af346f719ffa4857d59b96c4e99c0a8e7dfc984863a6185d1c10b9d96e171e",
+    "src/secondary_jit/abi/ae3_microvu_final_v1.h": "663150be3a269b7121b23307405ac7eeffef0ac7d881b1e68a91ffc6c2012872",
+    "src/secondary_jit/jit/ae3_exact_mul_c20.inl": "3523a2b41688fa328fc81aacdb9aba852629991646373e4fd4066d0a83757043",
+    "src/secondary_jit/jit/ae3_interp_fmac_2550.inl": "91fe8bdd854942164a9387788f2466255452ebcd9b37f19357c42dc5db0fb16b",
+    "src/secondary_jit/jit/microVU.cpp": "d56a99eb66ae7db8df67d2fa644885bbb437bf7e32204a06d6edd4ce691f823b",
+    "src/secondary_jit/jit/microVU.h": "d49179d0dbbd1ae7187e9740321095939991a4a50a42e70900e8e7d53ff254fa",
+    "src/secondary_jit/jit/microVU_Alloc.inl": "cb8f4daefc1abdd26a13a736efe911a9a616f472f92aa566b5b5d7c2e3862543",
+    "src/secondary_jit/jit/microVU_Analyze.inl": "38ecdb2a7ebb93bdc335622a171a69b48bb6d94e2ca39548ac288b0db5598a1d",
+    "src/secondary_jit/jit/microVU_Branch.inl": "823b2fab0acb9bac209ae89b7335e36b33f4645cdaf9693d48ab4eca4acc464d",
+    "src/secondary_jit/jit/microVU_Clamp.inl": "b641a91e9b4f6fa820d1bd0e4bbeb75cd1b14798f98cfeecc818831d4e18fbe1",
+    "src/secondary_jit/jit/microVU_Compile.inl": "b2caa933036da778e5dd2223dd4bb0991c541195b4d9b8b6269b0c8da0f1f47e",
+    "src/secondary_jit/jit/microVU_Execute.inl": "8712dfc72af6d9fb94b8dc55c8b23c20c88064f9dd5d6a4edba9690ad13e8fe4",
+    "src/secondary_jit/jit/microVU_Flags.inl": "33f79a2ae1a132c26c158c4a749687d55d189986c4e84efb3b5d4968cd206da0",
+    "src/secondary_jit/jit/microVU_IR.h": "c0553ef3f0e1af6fe9b84ebcb0746a1c269bfbf9442bd2ab6af1c17b2b4230e7",
+    "src/secondary_jit/jit/microVU_Log.inl": "5cf6592f64f2b5b75b59afe99aff8910a48980139851725332df7ae87692c310",
+    "src/secondary_jit/jit/microVU_Lower.inl": "7ae79cc2a72f39014920bec73645cbfeeb8e1591050a425ca4aba377f1e6c562",
+    "src/secondary_jit/jit/microVU_Misc.h": "6a208f4becacc2bab146400f9bd224cd8c116f18edd29bca38b8b057c9617612",
+    "src/secondary_jit/jit/microVU_Misc.inl": "17163d189a9f5e8473d2b2e7601d4f7a0bda90d303776e16fc35bdba7925d6f0",
+    "src/secondary_jit/jit/microVU_Profiler.h": "4187cbf560fd38e3c428f80cec3e0625503d1128dd70ce430ce99926f0f03c7b",
+    "src/secondary_jit/jit/microVU_Tables.inl": "1b999974620a04ac3bf954ff650094218f3fdf1f840c07031de417f347d3a5ca",
+    "src/secondary_jit/jit/microVU_Upper.inl": "bfa338dda0b09604f101128a1277343d132e03e4cac3526e377f81230989120d",
+    "src/stub_headers/ae3_microvu_host.h": "05329510d824e97819107a36d358ab925e327ec980ac894f4903dc7555ea8799",
+    "src/stub_headers/code_memory.inc": "b97fa304ed330df62993d1ad86392954e502d5698dae235149c39d9e8485a416",
+    "src/stub_headers/config_storage.cpp": "27703ff13285946b047cf5a819bf0bf48fcee4b7dcd177012505557e33d81e0e",
+    "src/stub_headers/stubs.cpp": "897e88118b86a3e95a9b34a35eeca0c354dd86e6cbbc683dd93f43c6b48f1f68"
+  },
+  "archives": {
+    "pcsx2.tar.gz": {
+      "revision": "8552a8983835612169a05398dac97b58c38bd983",
+      "sha256": "fcbab5c3a93267ee10dd0ab955d7daea93a9d1f84e2a508ea5aeeeaeb251bfd2",
+      "files": 2526,
+      "directory": "pcsx2"
+    },
+    "fmt.tar.gz": {
+      "revision": "b6f4ceaed0a0a24ccf575fab6c56dd50ccf6f1a9",
+      "sha256": "de3061d275cb5c09c30dd809fcb425dce5bfd1dededcb272231263c95de05c61",
+      "files": 209,
+      "directory": "pcsx2/3rdparty/fmt/fmt"
+    },
+    "wil.tar.gz": {
+      "revision": "ae986e12b2fa722ba70e9761ae6897565293cbea",
+      "sha256": "420df141408e81aa3e01a4373ec42734216c67c25f192164af5714a3496caec0",
+      "files": 89,
+      "directory": "pcsx2/3rdparty/wil"
+    },
+    "fast_float.tar.gz": {
+      "revision": "32d21dcecb404514f94fb58660b8029a4673c2c1",
+      "sha256": "8035a9ca28a8e3dfee332c7960af3c06ef0ab5169d5f31228b89c469e882bef7",
+      "files": 58,
+      "directory": "dependencies/fast_float"
+    }
+  },
+  "toolchain": {
+    "msvc_toolset": "14.44.35207",
+    "windows_sdk": "10.0.26100.0"
+  },
+  "abi": [
+    539368602,
+    539368152
+  ]
+}

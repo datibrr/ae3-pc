@@ -1,0 +1,9 @@
+LIBRARY ae3_microvu_exact_c20_madd
+EXPORTS
+    ae3mv_abi_version @1
+    ae3mv_final_v1_version @2
+    ae3mv_initialize @3
+    ae3mv_run @4
+    ae3mv_run_final_v1 @5
+    ae3mv_store_block @6
+    ae3mv_run_final_dirty_v1 @7

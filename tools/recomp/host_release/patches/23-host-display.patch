@@ -1,0 +1,454 @@
+--- a/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
++++ b/ae3_objects/ps2_runtime/d00/room_tempo1/ps2_runtime.cpp
+@@ -2972,5 +2972,360 @@
+ }
+ 
+-static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint32_t &outHeight, float &outAspect,
++namespace ae3::presentation
++{
++// Estimate motion on a 320x224 grid around the symmetric midpoint. Each
++// candidate samples a neighbourhood on both images. No guest geometry is used.
++static constexpr char motionShader[] = R"GLSL(#version 330
++in vec2 fragTexCoord;
++out vec4 finalColor;
++uniform sampler2D texture0;
++uniform sampler2D previous;
++uniform vec2 extent;
++uniform vec2 stepUV;
++vec3 sampleAt(sampler2D image, vec2 uv) {
++    return texture(image, clamp(uv, 0.5 / textureSize(image,0), extent - 0.5 / textureSize(image,0))).rgb;
++}
++float distanceAt(vec2 uv, vec2 delta) {
++    vec3 e = abs(sampleAt(previous,uv-delta) - sampleAt(texture0,uv+delta));
++    return dot(e,vec3(0.30,0.50,0.20));
++}
++float score(vec2 uv,vec2 v, float spacing) {
++    vec2 d=v*stepUV;
++    vec2 r=spacing*stepUV;
++    float sum=distanceAt(uv,d)*2.0;
++    sum+=distanceAt(uv+vec2(r.x,0),d)+distanceAt(uv-vec2(r.x,0),d);
++    sum+=distanceAt(uv+vec2(0,r.y),d)+distanceAt(uv-vec2(0,r.y),d);
++    sum+=distanceAt(uv+r,d)+distanceAt(uv-r,d);
++    sum+=distanceAt(uv+vec2(r.x,-r.y),d)+distanceAt(uv-vec2(r.x,-r.y),d);
++    return sum*0.1+dot(v,v)*0.00006;
++}
++void main() {
++    vec2 uv=fragTexCoord;
++    vec2 v=vec2(0);
++    float zero=score(uv,v,1.5);
++    if(zero<0.008) { finalColor=vec4(128.0/255.0,128.0/255.0,0,1); return; }
++    float best=zero;
++    for(float radius=4.0;radius>=0.5;radius*=0.5) {
++        float spacing=max(1.5,radius);
++        vec2 center=v;
++        best=score(uv,center,spacing);
++        for(int y=-1;y<=1;++y) for(int x=-1;x<=1;++x) {
++            if(x==0 && y==0) continue;
++            vec2 candidate=center+vec2(x,y)*radius;
++            float e=score(uv,candidate,spacing);
++            if(e<best) { best=e; v=candidate; }
++        }
++        // Keep small displacements available even after a coarse false match.
++        float still=score(uv,vec2(0),spacing);
++        if(still<best) { best=still; v=vec2(0); }
++    }
++    float confidence=smoothstep(0.003,0.025,zero-best)*(1.0-smoothstep(0.09,0.22,best));
++    finalColor=vec4((128.0+v*16.0)/255.0,confidence,1.0);
++}
++)GLSL";
++
++static constexpr char interpolateShader[] = R"GLSL(#version 330
++in vec2 fragTexCoord;
++out vec4 finalColor;
++uniform sampler2D texture0;
++uniform sampler2D previous;
++uniform sampler2D flowMap;
++uniform vec2 extent;
++uniform vec2 stepUV;
++uniform float phase;
++vec3 sampleAt(sampler2D image, vec2 uv) {
++    return texture(image,clamp(uv,0.5/textureSize(image,0),extent-0.5/textureSize(image,0))).rgb;
++}
++float errorRGB(vec3 a,vec3 b) { return dot(abs(a-b),vec3(0.3,0.5,0.2)); }
++vec3 motion(vec2 uv) {
++    vec3 f=texture(flowMap,vec2(uv.x,extent.y-uv.y)/extent).rgb;
++    return vec3((f.xy*255.0-128.0)*stepUV/16.0,f.z);
++}
++void main() {
++    vec2 p=fragTexCoord;
++    vec3 a=sampleAt(previous,p), b=sampleAt(texture0,p);
++    float unchanged=errorRGB(a,b);
++    if(unchanged<0.012) { finalColor=vec4(b,1); return; }
++    vec3 f=motion(p);
++    if(abs(phase-0.5)>0.01) f=motion(p+(1.0-2.0*phase)*f.xy);
++    vec3 left=sampleAt(previous,p-2.0*phase*f.xy);
++    vec3 right=sampleAt(texture0,p+2.0*(1.0-phase)*f.xy);
++    float residual=errorRGB(left,right);
++    float trust=f.z*(1.0-smoothstep(0.025,0.16,residual-unchanged*0.25));
++    // Fall back to a real endpoint at disocclusions. Do not double static HUD edges.
++    vec3 fallback=phase<0.5 ? a : b;
++    if(unchanged<0.06) fallback=mix(a,b,phase);
++    finalColor=vec4(mix(fallback,mix(left,right,phase),trust),1.0);
++}
++)GLSL";
++
++struct FrameGenerator
++{
++    Shader motion{}, synthesis{};
++    RenderTexture2D flow{};
++    Texture2D previous{};
++    int rate = 50;
++    int phase = 0;
++    bool valid = false, pair = false, enabled = false, stats = false, sync = false;
++    int width = 0, height = 0;
++    float aspect = 0;
++    unsigned char samples[16 * 12]{};
++    double deadline = 0, lastSource = 0, intervalStart = 0;
++    unsigned originals = 0, generated = 0, presented = 0, cuts = 0, changed = 0;
++    uint64_t firstTick = 0;
++    char fpsLabel[24] = "-- FPS", speedLabel[24] = "-- %";
++    bool slow = false;
++
++    void init()
++    {
++        const auto requested = [](const char *key) {
++            const char *value = std::getenv(key);
++            return value && std::strcmp(value, "1") == 0;
++        };
++        stats = requested("PS2X_HOST_STATS");
++        sync = requested("PS2X_HOST_VSYNC");
++        if (sync)
++            SetWindowState(FLAG_VSYNC_HINT);
++        const char *option = std::getenv("PS2X_HOST_TARGET_FPS");
++        if (option)
++        {
++            for (int candidate : {50, 60, 75, 90, 100, 120, 144, 150, 165, 180, 200, 240, 250})
++                if (std::to_string(candidate) == option)
++                    rate = candidate;
++        }
++        if (rate > 50)
++        {
++            enabled = loadShaders();
++            if (!enabled)
++                rate = 50;
++        }
++        if (enabled || sync)
++            SetTargetFPS(0);
++        std::fprintf(stderr, "[display] target=%d vsync=%d stats=%d\n", rate, int(sync), int(stats));
++    }
++
++    bool loadShaders()
++    {
++        motion = LoadShaderFromMemory(nullptr, motionShader);
++        synthesis = LoadShaderFromMemory(nullptr, interpolateShader);
++        flow = LoadRenderTexture(320, 224);
++        if (!flow.id || !motion.id || !synthesis.id || GetShaderLocation(motion, "previous") < 0 ||
++            GetShaderLocation(synthesis, "flowMap") < 0)
++        {
++            std::fprintf(stderr, "[fg] shader initialization failed, using normal presentation\n");
++            return false;
++        }
++        SetTextureFilter(flow.texture, TEXTURE_FILTER_BILINEAR);
++        return true;
++    }
++
++    void reset()
++    {
++        valid = pair = false;
++        phase = 0;
++        deadline = 0;
++        intervalStart = 0;
++    }
++
++    // One phase unit is 1/rate of a PAL field. A fractional remainder survives
++    // each source change, so 144 outputs span 50 fields without rounding to 150.
++    bool needsSource()
++    {
++        if (!enabled && !sync)
++            return true;
++        if (!deadline)
++            deadline = GetTime();
++        if (!enabled)
++            return true;
++        if (phase > 0 && phase <= rate)
++            return false;
++        phase = phase ? (phase - 1) % rate + 1 : 50;
++        pair = false;
++        return true;
++    }
++
++    // Only switch buffers if UploadFrame has actually received a new scanout.
++    void prepare(Texture2D &current, const unsigned char *rgba, int w, int h, float imageAspect)
++    {
++        if (!enabled)
++            return;
++        const double now = GetTime();
++        if (previous.width != current.width || previous.height != current.height)
++        {
++            if (previous.id)
++                UnloadTexture(previous);
++            Image blank = GenImageColor(current.width, current.height, BLANK);
++            previous = blank.data ? LoadTextureFromImage(blank) : Texture2D{};
++            UnloadImage(blank);
++            if (!previous.id)
++            {
++                enabled = false;
++                reset();
++                rate = 50;
++                if (!sync)
++                    SetTargetFPS(50);
++                return;
++            }
++            reset();
++        }
++        bool continuous = valid && w == width && h == height && aspect == imageAspect && now - lastSource < 0.05;
++        int difference = 0;
++        for (int y = 0; y < 12; ++y)
++            for (int x = 0; x < 16; ++x)
++            {
++                const unsigned char *pixel = rgba + 4 * ((2 * y + 1) * h / 24 * w + (2 * x + 1) * w / 32);
++                const int luminance = (pixel[0] + 2 * pixel[1] + pixel[2]) / 4;
++                auto &old = samples[y * 16 + x];
++                difference += std::abs(luminance - int(old));
++                old = static_cast<unsigned char>(luminance);
++            }
++        if (continuous && difference > 16 * 12)
++            ++changed;
++        if (continuous && difference > 16 * 12 * 36)
++        {
++            continuous = false;
++            ++cuts;
++        }
++        width = w;
++        height = h;
++        aspect = imageAspect;
++        lastSource = now;
++        if (continuous)
++            std::swap(previous, current);
++        pair = continuous;
++        valid = true;
++        ++originals;
++    }
++
++    void uniforms(Shader shader, const Texture2D &current) const
++    {
++        const Vector2 extent = {float(width) / current.width, float(height) / current.height};
++        const Vector2 step = {extent.x / 640.0f, extent.y / 448.0f};
++        SetShaderValue(shader, GetShaderLocation(shader, "extent"), &extent, SHADER_UNIFORM_VEC2);
++        SetShaderValue(shader, GetShaderLocation(shader, "stepUV"), &step, SHADER_UNIFORM_VEC2);
++        SetShaderValueTexture(shader, GetShaderLocation(shader, "previous"), previous);
++    }
++
++    void estimate(const Texture2D &current)
++    {
++        if (!pair)
++            return;
++        BeginTextureMode(flow);
++        BeginShaderMode(motion);
++        uniforms(motion, current);
++        DrawTexturePro(current, {0, 0, float(width), float(height)},
++                       {0, 0, float(flow.texture.width), float(flow.texture.height)}, {0, 0}, 0, WHITE);
++        EndShaderMode();
++        EndTextureMode();
++    }
++
++    void draw(const Texture2D &current, Rectangle src, Rectangle dst)
++    {
++        if (!enabled || !pair || phase >= rate)
++        {
++            DrawTexturePro(current, src, dst, {0, 0}, 0, WHITE);
++            return;
++        }
++        const float fraction = float(phase) / rate;
++        BeginShaderMode(synthesis);
++        uniforms(synthesis, current);
++        SetShaderValueTexture(synthesis, GetShaderLocation(synthesis, "flowMap"), flow.texture);
++        SetShaderValue(synthesis, GetShaderLocation(synthesis, "phase"), &fraction, SHADER_UNIFORM_FLOAT);
++        DrawTexturePro(current, src, dst, {0, 0}, 0, WHITE);
++        EndShaderMode();
++        ++generated;
++    }
++
++    void toggleStats()
++    {
++        stats = !stats;
++        intervalStart = 0;
++        std::fprintf(stderr, "[display] stats=%d\n", int(stats));
++    }
++
++    void overlay() const
++    {
++        if (!stats)
++            return;
++        const int font = GetScreenHeight() >= 900 ? 20 : 16;
++        const int split = 30 + MeasureText("888 FPS", font);
++        const int right = split + 10 + MeasureText("888.8 %", font);
++        const Color accent = slow ? Color{255, 195, 106, 255} : Color{64, 224, 208, 255};
++        DrawRectangle(10, 10, right + 2, font + 16, Color{9, 17, 30, 218});
++        DrawRectangle(10, 10, 3, font + 16, accent);
++        DrawRectangle(split, 18, 1, font, Color{74, 88, 110, 255});
++        DrawText(fpsLabel, split - 9 - MeasureText(fpsLabel, font), 18, font, WHITE);
++        DrawText(speedLabel, right - MeasureText(speedLabel, font), 18, font, accent);
++    }
++
++    void finish(uint64_t tick, bool paused)
++    {
++        if (!stats && !enabled && !sync)
++            return;
++        const double now = GetTime();
++        if (!intervalStart || paused)
++        {
++            intervalStart = now;
++            firstTick = tick;
++            changed = originals = generated = presented = cuts = 0;
++        }
++        else
++        {
++            ++presented;
++            const double elapsed = now - intervalStart;
++            if (elapsed >= 1.0)
++            {
++                const double speed = 100.0 * double(tick - firstTick) / (50.0 * elapsed);
++                slow = speed < 98.0;
++                std::snprintf(fpsLabel, sizeof(fpsLabel), "%.0f FPS", presented / elapsed);
++                std::snprintf(speedLabel, sizeof(speedLabel), "%.1f %%", speed);
++                std::fprintf(stderr, "[display] fps=%.2f speed=%.2f uploads=%u changed=%u generated=%u cuts=%u\n",
++                             presented / elapsed, speed, originals, changed, generated, cuts);
++                intervalStart = now;
++                firstTick = tick;
++                changed = originals = generated = presented = cuts = 0;
++            }
++        }
++        if (!enabled && !sync)
++            return;
++
++        // A blocking swap already spent some or all of the budget. Advance
++        // past lost output slots instead of queuing stale intermediate frames.
++        const double period = 1.0 / rate;
++        if (!deadline || now - deadline > 0.1)
++        {
++            deadline = now;
++            valid = pair = false;
++            phase = rate;
++        }
++        int slots = 1;
++        while (deadline + (slots + 0.5) * period <= now)
++            ++slots;
++        deadline += slots * period;
++        if (enabled)
++            phase += slots * 50;
++        const double remaining = deadline - GetTime();
++        if (remaining > 0.001)
++            std::this_thread::sleep_for(std::chrono::duration<double>(remaining - 0.0006));
++        while (GetTime() < deadline)
++            std::this_thread::yield();
++    }
++
++    void close()
++    {
++        if (previous.id)
++            UnloadTexture(previous);
++        if (flow.id)
++            UnloadRenderTexture(flow);
++        if (motion.id)
++            UnloadShader(motion);
++        if (synthesis.id)
++            UnloadShader(synthesis);
++    }
++};
++}
++
++
++static void UploadFrame(ae3::presentation::FrameGenerator &generator, Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint32_t &outHeight, float &outAspect,
+                         const ae3::host::FrameAspectHistory *aspectHistory, ResearchFrameCheckpoints *checkpoints)
+ {
+@@ -3086,4 +3441,6 @@
+     s_lastHeight = height;
+ 
++    generator.prepare(tex, s_scratch.data(), width, height,
++                      aspect == ae3::host::FrameAspect::Wide ? HOST_WIDE_ASPECT : HOST_DISPLAY_ASPECT);
+     const size_t srcRowBytes = static_cast<size_t>(width) * 4u;
+     const size_t dstRowBytes = static_cast<size_t>(tex.width) * 4u;
+@@ -5976,4 +6333,5 @@
+                                  computeFileCrc32(elfPath.string(), elfCrc32) && elfCrc32 == AE3_PAL_ELF_CRC32;
+     ae3::host::FrameAspectHistory frameAspectHistory;
++    ae3::presentation::FrameGenerator generator;
+     ae3::host::FieldPause fieldPause;
+     bool hostSettingsEnabled = false;
+@@ -5990,8 +6348,10 @@
+         "[ae3-ui] github\n",
+     };
+-    const int settingsButtonCount = launcherUi ? 5 : 2;
++    if (launcherUi && hostSettingsEnabled && followGuestAspect)
++        generator.init();
++    const int settingsButtonCount = launcherUi ? 6 : 2;
+     ae3::host::SettingsPadGate settingsPad;
+     int settingsSelection = 0;
+-    Rectangle settingsButtons[5]{};
++    Rectangle settingsButtons[6]{};
+ #endif
+ #if defined(_WIN32) && defined(AE3_HOST_GLFW_PAD_PROBE)
+@@ -6243,7 +6603,11 @@
+             }
+         });
+-        UploadFrame(frameTex, this, presentWidth, presentHeight, presentAspect,
+-                    followGuestAspect ? &frameAspectHistory : nullptr,
+-                    captureAtVBlank ? nullptr : &frameCheckpoints);
++        if (generator.needsSource())
++        {
++            UploadFrame(generator, frameTex, this, presentWidth, presentHeight, presentAspect,
++                        followGuestAspect ? &frameAspectHistory : nullptr,
++                        captureAtVBlank ? nullptr : &frameCheckpoints);
++            generator.estimate(frameTex);
++        }
+ 
+         BeginDrawing();
+@@ -6261,5 +6625,7 @@
+             dstWidth,
+             dstHeight};
+-        DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
++        generator.draw(frameTex, srcRect, dstRect);
++        if (!settingsOpen)
++            generator.overlay();
+         if (m_debugUiInitialized && m_debugUiDrawCallback)
+         {
+@@ -6281,5 +6647,6 @@
+             const bool fullscreen = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
+             const char *labels[] = {"Fortsetzen", fullscreen ? "Anzeige: Vollbild (F11)" : "Anzeige: Fenster (F11)",
+-                                    "Steuerung", "Launcher-Einstellungen", "GitHub"};
++                                    "Steuerung", "Launcher-Einstellungen", "GitHub",
++                                    generator.stats ? "FPS / Tempo: ON (F10)" : "FPS / Tempo: OFF (F10)"};
+             for (int button = 0; button < settingsButtonCount; ++button)
+             {
+@@ -6311,4 +6678,6 @@
+                     else if (settingsSelection == 1)
+                         toggleDisplay = !toggleDisplay;
++                    else if (launcherUi && settingsSelection == 5)
++                        generator.toggleStats();
+                     else if (launcherUi)
+                     {
+@@ -6341,4 +6710,8 @@
+                             activateSelection();
+                         break;
++                    case KEY_F10:
++                        if (launcherUi)
++                            generator.toggleStats();
++                        break;
+                     case KEY_F11:
+                         toggleDisplay = !toggleDisplay;
+@@ -6385,5 +6758,9 @@
+         publishHostPad();
+         if (wasSettingsOpen != settingsOpen)
++        {
+             fieldPause.request(settingsOpen);
++            generator.reset();
++        }
++        generator.finish(memory().gs().vsyncTick.load(std::memory_order_acquire), settingsOpen);
+ 
+         if (WindowShouldClose())
+@@ -6439,4 +6816,5 @@
+         m_debugUiInitialized = false;
+     }
++    generator.close();
+     UnloadTexture(frameTex);
+     CloseWindow();

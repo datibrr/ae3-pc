@@ -1,0 +1,73 @@
+{
+  "candidate": "vu0_form13_aot",
+  "generator": "make_vu0_form13_aot.py",
+  "generator_sha256": "87c292d64431159a47c23f85f761bab6a22a8c2f9a5ac07d0791e23b5fe5792e",
+  "original_generator_sha256": "e87d3373db87d48bc654721f4d47626d0af831af91b5ff0edbb0a63b0d31b0df",
+  "original_generator_commit": "539cc3c",
+  "inputs": {
+    "aot2_core_sha256": "14fed02268d093ed4b99fe132c42b95f3c738c0ff0b172fc8ec57176b1a647c2",
+    "aot2_core_note": "Ausgabe des portablen make_vu0_matrix_aot2.py (tools/recomp/vu0_matrix_aot).",
+    "vu0_code_bytes": 4096,
+    "vu0_code_sha256": "b5d3a44a1aee876df9fb8f91ef54de8962cdc1efc1394a57678e6692a594259a",
+    "block_bytes": 104,
+    "block_sha256": {
+      "0x88": "d10430189cded20402122d110813d00f98704687fe473fd8421554aa7484df59",
+      "0xcd0": "f0fffd44a9957f2f22eb5c0c5e39fcd65fb214f38c69390f7879ac82951f3ef0"
+    }
+  },
+  "outputs": {
+    "core_sha256": "2db0489e942c0d32a8ba145455a426328ac53d3dc84f5d21cd5cf79c1048aa7b",
+    "include_sha256": "adec853203b469eedbccc8bdfc1697136c4a8a052f2802aa6a97c14323d6bee4",
+    "patch_sha256": "172b4c04826ae11232d299a0360904a2489f7e3739816d82cf38b5607db2c2a9"
+  },
+  "native": {
+    "core_object_sha256": "98e67eea94fec52e7a965962b2d87043f4ee891a40f674bb3a6ca40332e4fedf",
+    "config_sha256": "2ac106b6ff80600350efc0d6abc1e60a5d975b5672ed4d5e812f9bebc5680de4",
+    "aot2_real_matrix_cases_unchanged": 12,
+    "form13_synthetic_fixtures": 14,
+    "form13_synthetic_runs": 26,
+    "form13_cases": [
+      "pos acc0/acc15",
+      "Budget 15 (Treffer)",
+      "Budget 14 (Ablehnung)",
+      "E255",
+      "fwd_88 (Matrixblock, dann 0x88 ohne reset, C>0)",
+      "dirtyVF0 (nicht laufzeiterreichbar)"
+    ],
+    "owner_prefix_cases": 35,
+    "owner_actual_calls": 8,
+    "owner_memory_checks_per_core": 14,
+    "owner_lifecycle_checks": 23,
+    "owner_foreign_write_assertions": 9
+  },
+  "component_timing": {
+    "scope": "Warm execute() only; reset/context copies and whole frames excluded; synthetisch neu gestartete Eingänge.",
+    "order": [
+      "reference",
+      "candidate",
+      "candidate",
+      "reference"
+    ],
+    "inputs": 2,
+    "warmup_per_phase": 100,
+    "measured_per_phase": 500,
+    "observed_median_ratios_exclusive": [
+      2.0,
+      2.05
+    ],
+    "observed_median_ratios_first_possibly_not_exclusive": [
+      2.05,
+      2.1
+    ],
+    "clock_resolution_ns": 100,
+    "whole_frame_gain_claimed": false
+  },
+  "live_short_full_gate_claimed": false,
+  "limits": [
+    "Exakter AOT2-Core und exaktes lokales VU0-Image; kein allgemeiner VU0-Compiler.",
+    "Alle Form13-Eintritte im nativen Gate sind synthetisch neu gestartet (echte Start-0-Vorzustände); beobachtete 0x88/0xcd0-Eintritte gibt es nicht.",
+    "Keine Häufigkeitsaussage: statisch zwei EE-Aufrufstellen für 0x88, eine für 0xcd0.",
+    "Wiederholtes execute deckt C>0 mit auf 0 zurückgesetzter Schreibsequenz ab; S0>0 nicht nativ geprüft.",
+    "Die portable Fassung wurde per Quellreproduktion und Negativeingaben geprüft, nicht durch einen weiteren nativen Build."
+  ]
+}

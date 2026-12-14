@@ -1,8 +1,8 @@
 # Source for Ape Escape 3 PC
 
-This repository contains the port sources for Windows v0.2.2-beta.1. The source files shared with the Windows ZIP retain their package paths and contents.
+This repository contains the port sources for Windows v0.2.3. The source files shared with the Windows ZIP retain their package paths and contents.
 
-Windows ZIP SHA-256 `2f178da81aa43b128b2bd71b766af9a37e695aa3e7cc05aceef076279867a47d`.
+Windows ZIP SHA-256 `9c34354630c37f0956d00e65915b7d67d367b238dfeb7be56e80e46b63bf4ceb`.
 
 | Component | Source |
 | --- | --- |

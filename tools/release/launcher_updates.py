@@ -6,7 +6,7 @@ import re
 
 
 PROJECT = "https://github.com/datibrr/ae3-pc"
-VERSION = "v0.2.2-beta.1"
+VERSION = "v0.2.3"
 TAG = re.compile(r"v?(\d{1,6})\.(\d{1,6})(?:\.(\d{1,6}))?(?:-(alpha|beta|rc)\.?(\d{1,6}))?")
 MAX_BYTES = 2_000_000
 

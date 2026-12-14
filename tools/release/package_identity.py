@@ -93,6 +93,12 @@ def compatible_installation(manifest, identity):
     if previous == identity.build_id:
         return True
     runtime = manifest.get(RUNTIME_ID_FIELD, LEGACY_RUNTIME_IDS.get(previous))
+    # v0.2.3 only changes CMake discovery for new builds. Keep the two
+    # installer scripts sealed and accept this one reviewed transition.
+    if (previous == "3d640abadd965038488b6b74133cdc0cd4bb8fd9df10d761048166b5c67e875d"
+            and runtime == "65e1354bb88df266711ed3f9e0d81f788a8dbf8e30784214746e0ef2910a4c90"
+            and identity.runtime_id == "2aee97c74b8c69c35aa38628500fe03bee14fd751a590c5161e42d21b3569c4d"):
+        return True
     return runtime == identity.runtime_id
 
 

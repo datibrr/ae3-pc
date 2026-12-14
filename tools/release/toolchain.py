@@ -14,6 +14,7 @@ from pathlib import Path
 MSVC_VERSION = "14.44.35207"
 SDK_VERSION = "10.0.26100.0"
 NINJA_RELATIVE = Path("Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe")
+CMAKE_RELATIVE = Path("Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe")
 _VC_COMPONENT = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
 # Reserve for the generated EE build paths under local/release-build.
 MAX_ROOT_LENGTH = 80
@@ -177,6 +178,7 @@ def _check_msvc(required_msvc: str, required_sdk: str) -> CheckResult:
         devcmd = path / "Common7" / "Tools" / "VsDevCmd.bat"
         has_devcmd = _check_file(devcmd, "Common7\\Tools\\VsDevCmd.bat", missing)
         _check_file(path / NINJA_RELATIVE, "C++-CMake-Tools für Windows (Ninja)", missing)
+        _check_file(path / CMAKE_RELATIVE, "C++-CMake-Tools für Windows (cmake.exe)", missing)
         candidates.append(CheckResult(not missing, path, devcmd if has_devcmd else None, missing))
     return min(candidates, key=lambda candidate: len(candidate.missing))
 

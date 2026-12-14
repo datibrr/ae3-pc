@@ -34,7 +34,7 @@ from compile_generated import (  # noqa: E402
 from release.package_identity import BUILD_ID_FIELD, GROUPED_TEST_MARKER, read_build_id  # noqa: E402
 from resume_generated import RESUME_REBUILD_REQUIRED  # noqa: E402
 from file_access import retry_locked, write_atomic  # noqa: E402
-from toolchain import MAX_ROOT_LENGTH, windows_path_length  # noqa: E402
+from toolchain import CMAKE_RELATIVE, MAX_ROOT_LENGTH, windows_path_length  # noqa: E402
 
 
 TOOLSET = "14.44.35207"
@@ -255,7 +255,7 @@ def find_build_tools(run=subprocess.run):
     # entferntem Toolset darf nicht vor einer vollständigen Installation gewählt werden.
     complete = [path for path in found if all(file.is_file() for file in (
         *(path / "VC/Tools/MSVC" / TOOLSET / "bin/Hostx64/x64" / name for name in ("cl.exe", "lib.exe")),
-        path / "Common7/Tools/VsDevCmd.bat", ninja_in(path)))]
+        path / "Common7/Tools/VsDevCmd.bat", ninja_in(path), path / CMAKE_RELATIVE))]
     with_toolset = [path for path in found if (path / "VC/Tools/MSVC" / TOOLSET).is_dir()]
     return (complete or with_toolset or found)[0]
 
@@ -321,6 +321,9 @@ def capture_environment(folder, run):
     dev_cmd = tools / "Common7/Tools/VsDevCmd.bat"
     if not dev_cmd.is_file():
         raise BuildError(f"VsDevCmd.bat fehlt in {tools}.")
+    if not (tools / CMAKE_RELATIVE).is_file():
+        raise BuildError(f"cmake.exe fehlt in {tools}. Im Visual Studio Installer die Komponente "
+                         "„C++-CMake-Tools für Windows“ ergänzen.")
     if not ninja_in(tools).is_file():
         raise BuildError(f"Ninja fehlt in {tools}. Im Visual Studio Installer die Komponente "
                          "„C++-CMake-Tools für Windows“ ergänzen.")
@@ -379,7 +382,7 @@ def capture_environment(folder, run):
 # Bauschritte
 
 
-def plan_steps(cfg):
+def plan_steps(cfg, vs_install=VS_BUILD_TOOLS):
     work, prebuilt, host_source = cfg.work, cfg.prebuilt, cfg.host_source
     ee = work / "ee-sources"
     elf = ee / "disc-input/local/game/SCES_536.42"
@@ -451,6 +454,8 @@ def plan_steps(cfg):
     steps += [
         Step("ee-kompilierung", work / "ee-build", python(
             CODEX / "compile_generated.py", "--generated", generated, "--upstream", host_source,
+            # A POSIX CMake on PATH can interpret C:/... as a relative directory under /c/...
+            "--cmake", vs_install / CMAKE_RELATIVE,
             "--runtime-macros", work / "ee-macros/ps2_runtime_macros.h", "--generator", "Ninja", "--pch",
             "--no-runtime-logs", "--vcvars-ver", TOOLSET, "--winsdk", WINDOWS_SDK, "--parallel", cfg.jobs,
             "--out", work / "ee-build", "--run", *ee_options),
@@ -745,7 +750,8 @@ def build(cfg, resume, environment=developer_environment, executor=execute, emit
     if env.get("AE3_ISOLATED_VS") == "1":
         emit("Visual Studio mit isoliertem Suchpfad geprüft. Compiler- und Linktest bestanden.", flush=True)
     state = open_state(cfg, resume, fresh)
-    run_steps(cfg, plan_steps(cfg), state, env, executor, emit)
+    steps = plan_steps(cfg, Path(env["AE3_VS_INSTALL"]))
+    run_steps(cfg, steps, state, env, executor, emit)
     runtime = cfg.work / "windows-runtime"
     emit(f"Laufzeitvorlage fertig: {runtime}")
     emit("Spiel einrichten: python tools/setup_preview.py --root local/windows-preview "

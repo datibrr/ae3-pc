@@ -1,0 +1,100 @@
+--- a/ps2xIOP/src/emulator/core/iop_kernel.cpp
++++ b/ps2xIOP/src/emulator/core/iop_kernel.cpp
+@@ -1242,6 +1242,7 @@
+         item.threadId = threadId;
+         item.generation = m_generation;
+         m_rpcQueues.emplace(queue, item);
++        m_currentThread->registeredRpcQueue = queue;
+         m_memory.write32(queue, static_cast<uint32_t>(threadId));
+         for (uint32_t offset = 4u; offset < 24u; offset += 4u)
+             m_memory.write32(queue + offset, 0u);
+@@ -1302,31 +1303,63 @@
+         m_memory.write32(queue + 4u, 1u);
+     }
+ 
++    namespace
++    {
++        auto findActiveRpcQueueForCpu(auto &queues, const auto &threads,
++                                      const IopThread *current, const IopCpuState &cpu,
++                                      uint64_t generation)
++        {
++            const auto end = queues.end();
++            if (current != nullptr && &cpu == &current->cpu)
++            {
++                if (!current->registeredRpcQueue)
++                    return end;
++                const auto queue = queues.find(*current->registeredRpcQueue);
++                if (queue == end || queue->second.threadId != current->id)
++                    throw research::UnimplementedService("SIF queue: inconsistent registered worker");
++                if (!queue->second.active)
++                    return end;
++                if (queue->second.generation != generation)
++                    throw research::UnimplementedService("SIF queue: stale active worker generation");
++                return queue;
++            }
++
++            // SIO2 and invariant checks can observe a different thread's CPU.
++            for (auto queue = queues.begin(); queue != end; ++queue)
++            {
++                const auto &item = queue->second;
++                if (!item.active)
++                    continue;
++                const auto thread = threads.find(item.threadId);
++                if (thread != threads.end() && &cpu == &thread->second.cpu)
++                {
++                    if (item.generation != generation)
++                        throw research::UnimplementedService("SIF queue: stale active worker generation");
++                    return queue;
++                }
++            }
++            return end;
++        }
++    }
++
+     std::optional<uint32_t> IopKernel::activeRpcQueue(const IopCpuState &cpu) const
+     {
+         if (m_activeRpcQueueCount == 0u)
+             return std::nullopt;
+-        for (const auto &[queue, item] : m_rpcQueues)
+-        {
+-            if (!item.active)
+-                continue;
+-            const auto thread = m_threads.find(item.threadId);
+-            if (thread != m_threads.end() && &cpu == &thread->second.cpu)
+-            {
+-                if (item.generation != m_generation)
+-                    throw research::UnimplementedService("SIF queue: stale active worker generation");
+-                return queue;
+-            }
+-        }
+-        return std::nullopt;
++        const auto queue = findActiveRpcQueueForCpu(m_rpcQueues, m_threads, m_currentThread, cpu, m_generation);
++        if (queue == m_rpcQueues.end())
++            return std::nullopt;
++        return queue->first;
+     }
+ 
+     void IopKernel::accountRpcInstruction(const IopCpuState &cpu, uint64_t currentCycle)
+     {
+-        const auto queue = activeRpcQueue(cpu);
+-        if (!queue)
++        if (m_activeRpcQueueCount == 0u)
+             return;
+-        RpcQueue &item = m_rpcQueues.at(*queue);
++        const auto queue = findActiveRpcQueueForCpu(m_rpcQueues, m_threads, m_currentThread, cpu, m_generation);
++        if (queue == m_rpcQueues.end())
++            return;
++        RpcQueue &item = queue->second;
+         if (!isCurrentThreadCpu(cpu) || item.instructionsLeft == 0u || currentCycle >= item.deadline)
+         {
+             const char *diagnose = std::getenv("PS2X_RESEARCH_IOP_RPC_WORKER_DIAG");
+--- a/ps2xIOP/src/emulator/core/iop_kernel.h
++++ b/ps2xIOP/src/emulator/core/iop_kernel.h
+@@ -49,6 +49,7 @@
+         uint32_t waitMode = 0;
+         uint32_t waitResultAddress = 0;
+         int wakeupCount = 0;
++        std::optional<uint32_t> registeredRpcQueue;
+     };
+ 
+     class IopKernel

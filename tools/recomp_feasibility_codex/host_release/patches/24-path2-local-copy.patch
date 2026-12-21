@@ -78,7 +78,28 @@
          {
 --- a/ae3_objects/ps2_memory/d00/naz_flusha_codex1/ps2_memory.cpp
 +++ b/ae3_objects/ps2_memory/d00/naz_flusha_codex1/ps2_memory.cpp
-@@ -3081,6 +3081,10 @@
+@@ -256,7 +256,19 @@
+             auto &context = history_.back();
+             const uint32_t offset = tag - context.firstTag;
+             if (offset >= 64u * 16u)
+-                return addAfterMaterializing(state);
++            {
++                if (tag < context.firstTag)
++                    return addAfterMaterializing(state);
++                try
++                {
++                    history_.push_back({asr0, tag, 1u});
++                    return true;
++                }
++                catch (const std::bad_alloc &)
++                {
++                    return addAfterMaterializing(state);
++                }
++            }
+             const uint64_t bit = uint64_t{1} << (offset / 16u);
+             if ((context.tags & bit) != 0u)
+                 return false;
+@@ -3081,6 +3093,10 @@
          const auto *flag = std::getenv("PS2X_RESEARCH_D1_FILM_ADMISSION");
          return flag && std::string_view(flag) == "1";
      }();
@@ -89,7 +110,7 @@
      static const bool allowFilmContext2 = [] {
          const auto *flag = std::getenv("PS2X_RESEARCH_D1_FILM_CONTEXT2");
          return flag && std::string_view(flag) == "1";
-@@ -3108,7 +3112,7 @@
+@@ -3108,7 +3124,7 @@
                                              true, true, true};
              if (d1_batch::hasImmediateTail(state))
              {

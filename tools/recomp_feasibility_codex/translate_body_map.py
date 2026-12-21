@@ -16,6 +16,7 @@ import sys
 import time
 
 from translate import ELF_SHA256, fingerprint, snapshot_inputs, manifest_changes, recompiler_config_path
+from vu0_fmac_column_check import vu0_fmac_column_sites
 
 
 def counters_cover_map(counters, mapped_entries):
@@ -408,6 +409,8 @@ def main():
                         help="Bind only supported COP1 helper calls to original words and PC/delay context")
     parser.add_argument("--allow-vu0-float-helper-calls", action="store_true",
                         help="Bind only exact VU float-consumer calls to original words and PC/delay context")
+    parser.add_argument("--allow-vu0-fmac-column-calls", action="store_true",
+                        help="Bind only exact Vu0ColumnPlan calls: four word/PC pairs, guard and original fallback")
     parser.add_argument("--timeout", type=float, default=300)
     args = parser.parse_args()
     root, output = args.project_root.resolve(), args.output.resolve()
@@ -417,7 +420,7 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     paths = [Path(__file__).resolve(), Path(__file__).with_name("translate.py"),
              args.map_report.resolve(), args.build_report.resolve(), args.test_report.resolve(),
-             root / "local/game/SCES_536.42"]
+             root / "local/game/SCES_536.42", Path(__file__).with_name("vu0_fmac_column_check.py")]
     report = {"complete": False, "game_executions": 0, "game_objects_compiled": 0,
               "whole_game_coverage_proven": False, "errors": [], "exit_code": None,
               "timed_out": False, "elapsed_seconds": None, "inputs_before": {}, "outputs": {}}
@@ -428,6 +431,7 @@ def main():
     report["allow_vu0_fdiv_helper_calls"] = args.allow_vu0_fdiv_helper_calls
     report["allow_ee_fpu_helper_calls"] = args.allow_ee_fpu_helper_calls
     report["allow_vu0_float_helper_calls"] = args.allow_vu0_float_helper_calls
+    report["allow_vu0_fmac_column_calls"] = args.allow_vu0_fmac_column_calls
     source, source_paths = None, []
     try:
         metadata_before = {str(path): fingerprint(path) for path in paths[2:5]}
@@ -526,7 +530,8 @@ def main():
         extra_helpers = {key: [] for key in (
             "vu0_fdiv_helper_call_sites", "unaccepted_vu0_fdiv_helper_sites", "vu0_fdiv_helper_declarations",
             "ee_fpu_helper_call_sites", "unaccepted_ee_fpu_helper_sites", "ee_fpu_helper_declarations",
-            "vu0_float_helper_call_sites", "unaccepted_vu0_float_helper_sites", "vu0_float_helper_declarations")}
+            "vu0_float_helper_call_sites", "unaccepted_vu0_float_helper_sites", "vu0_float_helper_declarations",
+            "vu0_fmac_column_call_sites", "unaccepted_vu0_fmac_column_sites", "vu0_fmac_column_declarations")}
         elf_bytes = paths[5].read_bytes()
         for path in sorted(generated.glob("*")):
             if not path.is_file():
@@ -538,7 +543,8 @@ def main():
             for helper_report in (
                     vu0_fdiv_helper_sites(lines, path.name, elf_bytes, args.allow_vu0_fdiv_helper_calls),
                     ee_fpu_helper_sites(lines, path.name, elf_bytes, args.allow_ee_fpu_helper_calls),
-                    vu0_float_helper_sites(lines, path.name, elf_bytes, args.allow_vu0_float_helper_calls)):
+                    vu0_float_helper_sites(lines, path.name, elf_bytes, args.allow_vu0_float_helper_calls),
+                    vu0_fmac_column_sites(lines, path.name, elf_bytes, args.allow_vu0_fmac_column_calls)):
                 for key, values in helper_report.items():
                     extra_helpers[key].extend(values)
             fmac_bindings, helper_bindings = {}, {}
@@ -548,7 +554,7 @@ def main():
                 entry = re.match(r"// Address: 0x([0-9a-fA-F]+) -", line)
                 if entry:
                     function_entries.append(int(entry[1], 16))
-                if "Ps2Vu0Fmac" in line:
+                if "Ps2Vu0Fmac" in line and "Ps2Vu0FmacColumn" not in line:
                     site = {"file": path.name, "line": number, "text": line.strip()}
                     if line.strip() == "void Ps2Vu0Fmac(R5900Context*, uint32_t);":
                         declarations.append(site)
@@ -652,7 +658,8 @@ def main():
                               and not report.get("unaccepted_vu0_rsqrt_helper_sites")
                               and not report.get("unaccepted_vu0_fdiv_helper_sites")
                               and not report.get("unaccepted_ee_fpu_helper_sites")
-                              and not report.get("unaccepted_vu0_float_helper_sites"))
+                              and not report.get("unaccepted_vu0_float_helper_sites")
+                              and not report.get("unaccepted_vu0_fmac_column_sites"))
         (output / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({key: report[key] for key in
                       ("complete", "exit_code", "timed_out", "elapsed_seconds", "inputs_unchanged", "errors")}))

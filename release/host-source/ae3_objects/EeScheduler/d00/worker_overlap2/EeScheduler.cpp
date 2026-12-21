@@ -1519,105 +1519,110 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
     accountCycles(cycles);
 
     // Only the source-bound P1 32-cycle backedge; no EE state is synthesized.
-    const GuestThread *pollOwner = nullptr;
-    const uint32_t pollPrefixCycles = research_poll_batch::plan(cycles,
-        [this, &pollOwner]() -> const R5900Context * {
-            pollOwner = currentThread();
-            return pollOwner ? &pollOwner->activeContext() : nullptr;
-        },
-        [this, &pollOwner](research_poll_batch::State &batch, const R5900Context *context) -> uint32_t {
-            ++batch.candidates;
-            const GuestThread *running = pollOwner;
-            if (!isExecutingGuest() || running == nullptr || running->id <= 0 ||
-                running->status != EeThreadStatus::Running || context != &running->context ||
-                !running->invocations.empty() || running->resumeCompletion || context->in_delay_slot ||
-                GPR_U64(context, 2) != 0u || GPR_U64(context, 3) != 0x1000F000u ||
-                (context->cop0_status & 0x6u) != 0u)
-            {
-                ++batch.ownerRefused;
-                return 0u;
-            }
-            if (m_checkpointPending.load(std::memory_order_acquire) ||
-                m_stopRequested.load(std::memory_order_acquire) || m_pendingEeTimerInterrupts != 0u ||
-                m_rescheduleRequested || m_timeSliceExpired || !m_pendingInvocations.empty() ||
-                m_runtime.vu1Busy() || m_runtime.hasPendingVu1Work())
-            {
-                ++batch.workRefused;
-                return 0u;
-            }
-            PS2Memory &memory = m_runtime.memory();
-            // Plain raw-latch reads: no MMIO routing, ACK or completion service.
-            const auto latch = [&memory](uint32_t address) noexcept {
-                const auto found = memory.m_ioRegisters.find(address);
-                return found == memory.m_ioRegisters.end() ? 0u : found->second;
-            };
-            const uint32_t intc = latch(0x1000F000u), mask = latch(0x1000F010u);
-            const uint32_t dstat = latch(kDStatAddress);
-            if ((intc & 4u) != 0u ||
-                (cpuInterruptsEnabled(*context, false) && (intc & mask & 0x7FFFu) != 0u) ||
-                (cpuInterruptsEnabled(*context, true) && dmacDeliverable(dstat) != 0u) ||
-                (context->cop0_cause & 0x300u) != 0u)
-            {
-                ++batch.irqRefused;
-                return 0u;
-            }
-            const uint64_t iop = m_runtime.m_iopSubsystem->idleEeCyclesUntilBoundary();
-            if (iop == 0u) { ++batch.iopZero; return 0u; }
-            uint64_t safeSpan = std::min({iop,
-                research_poll_batch::before(memory.cyclesUntilNextEeTimerInterrupt()),
-                research_poll_batch::before(ps2xIpuCyclesUntilEvent(memory, m_eeCycle)),
-                research_poll_batch::before(m_sliceEndCycle > m_eeCycle ? m_sliceEndCycle - m_eeCycle : 0u),
-                research_poll_batch::unbounded - m_eeCycle});
-            {
-                std::lock_guard lock(m_eventMutex);
-                const uint64_t deadline = m_nextDeadlineCycle.load(std::memory_order_acquire);
-                if (!m_events.empty() || m_checkpointPending.load(std::memory_order_acquire) ||
-                    m_stopRequested.load(std::memory_order_acquire))
-                    safeSpan = 0u;
-                else if (deadline != 0u)
-                    safeSpan = std::min(safeSpan,
-                        research_poll_batch::before(deadline > m_eeCycle ? deadline - m_eeCycle : 0u));
-            }
-            const uint32_t extra = research_poll_batch::additionalCycles(safeSpan);
-            if (extra == 0u || m_checkpointPending.load(std::memory_order_acquire) ||
-                m_stopRequested.load(std::memory_order_acquire))
-            {
-                ++batch.horizonRefused;
-                return 0u;
-            }
-            return extra;
-        });
-    // Planning has restored its caller environment. Real IOP/SPU2 accounting
-    // must retain any original host effects and therefore runs OUTSIDE it.
-    if (pollPrefixCycles != 0u)
+    auto &pollState = research_poll_batch::state();
+    if (!pollState.failed && pollState.enabled && cycles == research_poll_batch::roundCycles)
     {
-        auto &batch = research_poll_batch::state();
-        uint32_t booked = 0u;
-        while (booked < pollPrefixCycles)
+        const GuestThread *pollOwner = currentThread();
+        const R5900Context *pollContext = pollOwner ? &pollOwner->activeContext() : nullptr;
+        if (pollContext && pollContext->pc == 0x436270u)
         {
-            if (m_checkpointPending.load(std::memory_order_acquire) ||
-                m_stopRequested.load(std::memory_order_acquire))
-                break;
-            const uint64_t cycle = m_eeCycle + booked;
-            const uint64_t deadline = m_nextDeadlineCycle.load(std::memory_order_acquire);
-            if ((deadline != 0u && cycle >= deadline) || cycle >= m_sliceEndCycle)
-                break; // The unchanged due sequence below owns all effects.
-            booked += research_poll_batch::roundCycles;
+            const uint32_t pollPrefixCycles = research_poll_batch::plan(cycles,
+                [pollContext]() -> const R5900Context * { return pollContext; },
+                [this, pollOwner](research_poll_batch::State &batch, const R5900Context *context) -> uint32_t {
+                    ++batch.candidates;
+                    const GuestThread *running = pollOwner;
+                    if (!isExecutingGuest() || running == nullptr || running->id <= 0 ||
+                        running->status != EeThreadStatus::Running || context != &running->context ||
+                        !running->invocations.empty() || running->resumeCompletion || context->in_delay_slot ||
+                        GPR_U64(context, 2) != 0u || GPR_U64(context, 3) != 0x1000F000u ||
+                        (context->cop0_status & 0x6u) != 0u)
+                    {
+                        ++batch.ownerRefused;
+                        return 0u;
+                    }
+                    if (m_checkpointPending.load(std::memory_order_acquire) ||
+                        m_stopRequested.load(std::memory_order_acquire) || m_pendingEeTimerInterrupts != 0u ||
+                        m_rescheduleRequested || m_timeSliceExpired || !m_pendingInvocations.empty() ||
+                        m_runtime.vu1Busy() || m_runtime.hasPendingVu1Work())
+                    {
+                        ++batch.workRefused;
+                        return 0u;
+                    }
+                    PS2Memory &memory = m_runtime.memory();
+                    // Plain raw-latch reads: no MMIO routing, ACK or completion service.
+                    const auto latch = [&memory](uint32_t address) noexcept {
+                        const auto found = memory.m_ioRegisters.find(address);
+                        return found == memory.m_ioRegisters.end() ? 0u : found->second;
+                    };
+                    const uint32_t intc = latch(0x1000F000u), mask = latch(0x1000F010u);
+                    const uint32_t dstat = latch(kDStatAddress);
+                    if ((intc & 4u) != 0u ||
+                        (cpuInterruptsEnabled(*context, false) && (intc & mask & 0x7FFFu) != 0u) ||
+                        (cpuInterruptsEnabled(*context, true) && dmacDeliverable(dstat) != 0u) ||
+                        (context->cop0_cause & 0x300u) != 0u)
+                    {
+                        ++batch.irqRefused;
+                        return 0u;
+                    }
+                    const uint64_t iop = m_runtime.m_iopSubsystem->idleEeCyclesUntilBoundary();
+                    if (iop == 0u) { ++batch.iopZero; return 0u; }
+                    uint64_t safeSpan = std::min({iop,
+                        research_poll_batch::before(memory.cyclesUntilNextEeTimerInterrupt()),
+                        research_poll_batch::before(ps2xIpuCyclesUntilEvent(memory, m_eeCycle)),
+                        research_poll_batch::before(m_sliceEndCycle > m_eeCycle ? m_sliceEndCycle - m_eeCycle : 0u),
+                        research_poll_batch::unbounded - m_eeCycle});
+                    {
+                        std::lock_guard lock(m_eventMutex);
+                        const uint64_t deadline = m_nextDeadlineCycle.load(std::memory_order_acquire);
+                        if (!m_events.empty() || m_checkpointPending.load(std::memory_order_acquire) ||
+                            m_stopRequested.load(std::memory_order_acquire))
+                            safeSpan = 0u;
+                        else if (deadline != 0u)
+                            safeSpan = std::min(safeSpan,
+                                research_poll_batch::before(deadline > m_eeCycle ? deadline - m_eeCycle : 0u));
+                    }
+                    const uint32_t extra = research_poll_batch::additionalCycles(safeSpan);
+                    if (extra == 0u || m_checkpointPending.load(std::memory_order_acquire) ||
+                        m_stopRequested.load(std::memory_order_acquire))
+                    {
+                        ++batch.horizonRefused;
+                        return 0u;
+                    }
+                    return extra;
+                });
+            // Planning has restored its caller environment. Real IOP/SPU2 accounting
+            // must retain any original host effects and therefore runs OUTSIDE it.
+            if (pollPrefixCycles != 0u)
+            {
+                auto &batch = pollState;
+                uint32_t booked = 0u;
+                while (booked < pollPrefixCycles)
+                {
+                    if (m_checkpointPending.load(std::memory_order_acquire) ||
+                        m_stopRequested.load(std::memory_order_acquire))
+                        break;
+                    const uint64_t cycle = m_eeCycle + booked;
+                    const uint64_t deadline = m_nextDeadlineCycle.load(std::memory_order_acquire);
+                    if ((deadline != 0u && cycle >= deadline) || cycle >= m_sliceEndCycle)
+                        break; // The unchanged due sequence below owns all effects.
+                    booked += research_poll_batch::roundCycles;
+                }
+                // Each booked round has the same stop/event observation and belongs
+                // to the idle horizon proven above. Commit only the rounds that passed.
+                if (booked != 0u)
+                    accountCycles(booked);
+                if (booked == 0u) ++batch.horizonRefused;
+                else
+                {
+                    ++batch.batches;
+                    batch.additionalRounds += booked / research_poll_batch::roundCycles;
+                    batch.additionalCycleCount += booked;
+                }
+                if (ps2x::iop::research::hasDeferredFailure()) batch.failed = true;
+            }
         }
-        // Each booked round has the same stop/event observation and belongs
-        // to the idle horizon proven above. Commit only the rounds that passed.
-        if (booked != 0u)
-            accountCycles(booked);
-        if (booked == 0u) ++batch.horizonRefused;
-        else
-        {
-            ++batch.batches;
-            batch.additionalRounds += booked / research_poll_batch::roundCycles;
-            batch.additionalCycleCount += booked;
-        }
-        if (ps2x::iop::research::hasDeferredFailure()) batch.failed = true;
     }
-    if (research_poll_batch::state().failed) requestStop();
+    if (pollState.failed) requestStop();
 
     if (m_checkpointPending.load(std::memory_order_acquire) ||
         m_stopRequested.load(std::memory_order_acquire))

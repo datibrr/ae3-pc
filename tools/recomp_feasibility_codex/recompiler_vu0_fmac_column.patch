@@ -1,0 +1,237 @@
+--- a/ps2xRecomp/src/lib/function_emitter.cpp
++++ b/ps2xRecomp/src/lib/function_emitter.cpp
+@@ -8,12 +8,130 @@
+ #include "ps2recomp/types.h"
+ 
+ #include <algorithm>
++#include <array>
++#include <iomanip>
+ #include <sstream>
+ #include <stdexcept>
+ #include <unordered_set>
++#include <vector>
+ 
+ namespace ps2recomp
+ {
++    namespace
++    {
++        // Match four full-mask operations using the same scalar register.
++        // Only independent LQC2 and SQC2 operations may separate them.
++        // Preserve the complete original sequence for the guarded fallback.
++        struct Vu0ColumnPlan
++        {
++            bool valid = false;
++            size_t startIndex = 0;                // First FMAC (VMULAx)
++            size_t endIndex = 0;                  // Last FMAC (VMADDw), inclusive
++            std::array<size_t, 4> fmacIndices{};  // FMAC indices in execution order
++            std::vector<size_t> memoryIndices;    // Intervening LQC2 and SQC2 indices
++        };
++
++        constexpr uint32_t kCop2MacroFullMask = 0x4BE00000u; // COP2, CO=1, all four lanes
++        constexpr size_t kMaxInterleaved = 8u;
++
++        // VMULAx and VMADDAy/z use the Special2 encoding.
++        // VMADDw uses Special1.
++        bool isColumnFmac(uint32_t raw, unsigned lane)
++        {
++            if ((raw & 0xFFE00000u) != kCop2MacroFullMask)
++                return false;
++            if (lane == 3u)
++                return (raw & 0x3Fu) == 0x0Bu;
++            const uint32_t function = raw & 0x3Fu;
++            if (function < 0x3Cu)
++                return false;
++            const uint32_t operation = (((raw >> 6) & 0x1Fu) << 2) | (raw & 3u);
++            return operation == (lane == 0u ? 0x18u : 0x08u + lane);
++        }
++
++        uint32_t ft(uint32_t raw) { return (raw >> 16) & 31u; }
++        uint32_t fs(uint32_t raw) { return (raw >> 11) & 31u; }
++
++        Vu0ColumnPlan tryBuildVu0ColumnPlan(const std::vector<Instruction> &instructions,
++                                            size_t startIndex,
++                                            const std::unordered_set<uint32_t> &internalTargets)
++        {
++            Vu0ColumnPlan plan{};
++            if (startIndex >= instructions.size() || !isColumnFmac(instructions[startIndex].raw, 0u))
++                return {};
++            // A delay slot is emitted together with its branch.
++            // Do not begin a group at that instruction.
++            if (startIndex > 0u && instructions[startIndex - 1u].hasDelaySlot &&
++                instructions[startIndex - 1u].address + 4u == instructions[startIndex].address)
++                return {};
++            const uint32_t sharedFt = ft(instructions[startIndex].raw);
++            std::vector<uint32_t> earlierSources{fs(instructions[startIndex].raw), sharedFt};
++            plan.fmacIndices[0] = startIndex;
++            plan.startIndex = startIndex;
++
++            unsigned lane = 1u;
++            for (size_t j = startIndex + 1; j < instructions.size() && lane < 4u; ++j)
++            {
++                const Instruction &inst = instructions[j];
++                if (inst.address != instructions[j - 1].address + 4u || internalTargets.contains(inst.address) ||
++                    inst.hasDelaySlot || inst.isBranch || inst.isJump || inst.isMmio)
++                    return {};
++                if (isColumnFmac(inst.raw, lane))
++                {
++                    if (ft(inst.raw) != sharedFt)
++                        return {};
++                    plan.fmacIndices[lane] = j;
++                    earlierSources.push_back(fs(inst.raw));
++                    if (++lane == 4u)
++                    {
++                        plan.endIndex = j;
++                        plan.valid = true;
++                        return plan;
++                    }
++                    continue;
++                }
++                if (plan.memoryIndices.size() >= kMaxInterleaved)
++                    return {};
++                if (inst.opcode == OPCODE_SDC2) // SQC2 reads a vector before the final FMAC writes its result.
++                {
++                    plan.memoryIndices.push_back(j);
++                    continue;
++                }
++                if (inst.opcode == OPCODE_LDC2) // LQC2 must not overwrite an earlier operand.
++                {
++                    const uint32_t target = inst.rt;
++                    if (target == 0u)
++                        return {};
++                    for (uint32_t source : earlierSources)
++                        if (source == target)
++                            return {};
++                    plan.memoryIndices.push_back(j);
++                    continue;
++                }
++                return {}; // Any other instruction ends the candidate.
++            }
++            return {};
++        }
++
++        bool vu0ColumnPlanAllowed(uint32_t functionStart)
++        {
++            // Only these six functions have reviewed PAL postimages.
++            static const std::unordered_set<uint32_t> kAllowed = {
++                0x00442230u, 0x00288078u, 0x00288014u, 0x003baec8u, 0x003bd630u, 0x0019d6b8u,
++            };
++            return kAllowed.empty() || kAllowed.contains(functionStart);
++        }
++
++        bool functionHasVu0ColumnPlan(const std::vector<Instruction> &instructions,
++                                      const std::unordered_set<uint32_t> &internalTargets)
++        {
++            for (size_t i = 0; i < instructions.size(); ++i)
++                if (tryBuildVu0ColumnPlan(instructions, i, internalTargets).valid)
++                    return true;
++            return false;
++        }
++    }
++
+     FunctionEmitter::FunctionEmitter(CodeGenerator &codeGenerator)
+         : m_codeGenerator(codeGenerator)
+     {
+@@ -185,6 +303,11 @@ namespace ps2recomp
+         const std::unordered_set<uint32_t> &internalTargets = analysisResult.entryPoints;
+         ConstantRegisterState constantRegisters;
+         GifDmaKickPlan gifDmaKickPlan{};
++        // Keep unrelated translation units unchanged.
++        const bool vu0ColumnsAllowed = vu0ColumnPlanAllowed(function.start);
++        if (vu0ColumnsAllowed && functionHasVu0ColumnPlan(instructions, internalTargets))
++            ss << "void Ps2Vu0FmacColumn(R5900Context*, unsigned, unsigned, unsigned, unsigned);\n"
++               << "bool Ps2Vu0FmacColumnAllowed() noexcept;\n\n";
+         ss << "// Function: " << function.name << "\n";
+         ss << "// Address: 0x" << std::hex << function.start << " - 0x" << function.end << std::dec << "\n";
+ 
+@@ -248,6 +371,71 @@ namespace ps2recomp
+             }
+         };
+ 
++        // No instruction in this group modifies a general register.
++        // Check every address before issuing memory operations in program order.
++        // Execute the four arithmetic operations together at the final FMAC.
++        // For special addresses and active probes preserve the original order.
++        auto emitVu0Column = [&](const Vu0ColumnPlan &column)
++        {
++            auto comment = [&](const Instruction &x)
++            {
++                if (!cg.m_emitInstructionComments)
++                    return;
++                ss << "    // 0x" << std::hex << x.address << ": 0x" << x.raw << std::dec;
++                const std::string disassembly = R5900Decoder::disassembleInstruction(x);
++                if (!disassembly.empty())
++                    ss << "  " << disassembly;
++                ss << "\n";
++            };
++            auto plain = [&](const Instruction &x, ConstantRegisterState &constants)
++            {
++                ss << "    ctx->pc = 0x" << std::hex << x.address << "u;\n" << std::dec;
++                ss << "    " << cg.translateInstruction(x, resolveMemoryAccessHint(x, constants)) << "\n";
++                updateConstantRegisters(x, constants);
++            };
++            const Instruction &first = instructions[column.startIndex];
++            const Instruction &last = instructions[column.endIndex];
++            ss << "    // Vu0ColumnPlan 0x" << std::hex << first.address << "-0x" << last.address << std::dec << "\n";
++            ss << "    {\n";
++            // Record the original program counters for the translation verifier.
++            ss << "    // Vu0ColumnPlan pcs" << std::hex;
++            for (size_t k = 0; k < 4; ++k)
++                ss << " 0x" << instructions[column.fmacIndices[k]].address;
++            ss << std::dec << "\n";
++            for (size_t n = 0; n < column.memoryIndices.size(); ++n)
++            {
++                const Instruction &m = instructions[column.memoryIndices[n]];
++                ss << "    const uint32_t vu0ColumnAddr" << n << " = ADD32(GPR_U32(ctx, " << m.rs << "), "
++                   << m.simmediate << ");\n";
++            }
++            // Instrumentation requires the individual instruction path.
++            ss << "    if (Ps2Vu0FmacColumnAllowed()";
++            for (size_t n = 0; n < column.memoryIndices.size(); ++n)
++                ss << " && !PS2Runtime::isSpecialAddress(vu0ColumnAddr" << n << ")";
++            ss << ")\n    {\n";
++            ConstantRegisterState fast = constantRegisters;
++            for (size_t index : column.memoryIndices)
++            {
++                comment(instructions[index]);
++                plain(instructions[index], fast);
++            }
++            ss << "    ctx->pc = 0x" << std::hex << last.address << "u;\n" << std::dec;
++            ss << "    Ps2Vu0FmacColumn(ctx" << std::hex;
++            for (size_t k = 0; k < 4; ++k)
++                ss << ", 0x" << std::uppercase << std::setw(8) << std::setfill('0') << instructions[column.fmacIndices[k]].raw
++                   << std::nouppercase << "u";
++            ss << std::dec << std::setfill(' ') << ");\n";
++            ss << "    }\n    else\n    {\n";
++            ConstantRegisterState original = constantRegisters;
++            for (size_t j = column.startIndex; j <= column.endIndex; ++j)
++            {
++                comment(instructions[j]);
++                plain(instructions[j], original);
++            }
++            ss << "    }\n    }\n";
++            constantRegisters = original; // Both paths preserve the same general registers.
++        };
++
+         for (size_t i = 0; i < instructions.size(); ++i)
+         {
+             const Instruction &inst = instructions[i];
+@@ -315,6 +503,19 @@ namespace ps2recomp
+                 }
+                 else
+                 {
++                    if (vu0ColumnsAllowed && !gifDmaKickPlan.valid)
++                    {
++                        const Vu0ColumnPlan column = tryBuildVu0ColumnPlan(instructions, i, internalTargets);
++                        if (column.valid)
++                        {
++                            emitVu0Column(column);
++                            i = column.endIndex;
++                            const uint32_t columnSuccessor = instructions[i].address + 4u;
++                            if (i + 1 == instructions.size() || instructions[i + 1].address != columnSuccessor)
++                                emitSuccessorTransfer(columnSuccessor, instructions[i].address);
++                            continue;
++                        }
++                    }
+                     if (!gifDmaKickPlan.valid)
+                     {
+                         gifDmaKickPlan = tryBuildGifDmaKickPlan(instructions, i, constantRegisters, internalTargets);

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -16,7 +17,8 @@ from pause_menu_owner import OLD_BODY_SHA as PAUSE_BODIES, POSTIMAGES as PAUSE_O
 from seaside_owner import POSTIMAGES as SEASIDE_OUTPUTS, OLD_OWNER
 
 TOOLS = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(TOOLS / "pal_seed"), str(TOOLS / "host_release")]
+sys.path[:0] = [str(TOOLS / "pal_seed"), str(TOOLS / "host_release"), str(TOOLS.parent / "release")]
+from file_access import retry_locked
 from pal_hud_anchors import BODY_NAME as PAL_HUD_BODY, apply_pal_hud_anchors
 from prepare_runtime_overrides import REVIEWED, transform
 
@@ -24,6 +26,56 @@ from prepare_runtime_overrides import REVIEWED, transform
 WHITE_BOSS = Path(__file__).with_name("white_boss.json")
 STUDIO_F = Path(__file__).with_name("studio_f.json")
 LATE_BOSSES = Path(__file__).with_name("late_bosses.json")
+VU0_COLUMNS = Path(__file__).with_name("vu0_columns.json")
+
+
+class Vu0Columns:
+    """Admit the VU0 column helper only in the pinned files, checked before each file is written."""
+
+    def __init__(self, manifest_path=VU0_COLUMNS):
+        manifest = json.loads(manifest_path.read_bytes())
+        if manifest.get("schema") != "ae3-vu0-columns-1":
+            raise ValueError("Unsupported VU0 column manifest")
+        self.files = manifest["files"]
+        self.helper = manifest["helper"].encode("ascii")
+        self.call = manifest["call"].encode("ascii")
+        if not self.call.startswith(self.helper):
+            raise ValueError("Unsupported VU0 column manifest")
+        self.seen = set()
+        self.columns = 0
+
+    def check(self, name, raw, digest):
+        entry = self.files.get(name)
+        if self.helper not in raw:
+            if entry is not None:
+                raise ValueError(f"A checked VU0 column source lacks its columns: {name}")
+            return
+        if entry is None:
+            raise ValueError(f"Unexpected VU0 column helper in {name}")
+        count = raw.count(self.call)
+        if name in self.seen or digest != entry["postimage"] or count != len(entry["column_pcs"]):
+            raise ValueError(f"The VU0 column source does not match its reviewed hash: {name}")
+        self.seen.add(name)
+        self.columns += count
+
+    def finish(self):
+        if self.seen != self.files.keys():
+            raise ValueError("A checked VU0 column source is missing")
+        return self.columns
+
+
+def publish_sources(stage, output):
+    original = stage.lstat()
+
+    def rename_ready():
+        if os.path.lexists(output):
+            raise FileExistsError(output)
+        if not os.path.samestat(original, stage.lstat()):
+            raise ValueError(f"Staging directory changed: {stage}")
+        stage.rename(output)
+
+    # A scanner may briefly hold the completed tree open on Windows.
+    retry_locked(rename_ready)
 
 
 def verify_merge(path, expected):
@@ -164,6 +216,7 @@ def assemble(base_path, delta_paths, seaside_path, final_path, output, *, pause_
         generated = stage / "generated"
         generated.mkdir(parents=True)
         inventory = {}
+        columns = Vu0Columns()
         for name in sorted(base_bodies):
             raw = checked(base, base_path, name)
             if name in overrides:
@@ -175,20 +228,27 @@ def assemble(base_path, delta_paths, seaside_path, final_path, output, *, pause_
                     raise ValueError(f"Unexpected override output: {name}")
             if pal_hud_anchors and name == PAL_HUD_BODY:
                 raw = apply_pal_hud_anchors(raw)
+            digest = sha(raw)
+            columns.check(name, raw, digest)
             (generated / name).write_bytes(raw)
-            inventory[name] = dict(bytes=len(raw), sha256=sha(raw))
+            inventory[name] = dict(bytes=len(raw), sha256=digest)
         for name, raw in sorted(late_bodies.items()):
+            digest = sha(raw)
+            columns.check(name, raw, digest)
             (generated / name).write_bytes(raw)
-            inventory[name] = dict(bytes=len(raw), sha256=sha(raw))
+            inventory[name] = dict(bytes=len(raw), sha256=digest)
         if len(inventory) != function_count + 3:
             raise ValueError("Incorrect final EE source count")
+        column_count = columns.finish()
         (stage / "report.json").write_text(json.dumps({
             "complete": True,
             "generated_functions": function_count,
             "dispatch_addresses": dispatch_count,
+            "vu0_column_files": len(columns.seen),
+            "vu0_columns": column_count,
             "source_files": inventory,
         }, indent=2) + "\n", encoding="utf-8", newline="\n")
-        stage.rename(output)
+        publish_sources(stage, output)
     print(f"Assembled {len(inventory)} checked sources and headers under {output}")
 
 

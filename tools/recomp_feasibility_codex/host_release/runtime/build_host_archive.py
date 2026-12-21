@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
+import sys
 
 
 HERE = Path(__file__).resolve().parent
@@ -115,6 +116,37 @@ def bind_microvu(roots, kind, dll):
     return source, header, receipt
 
 
+OPTIMIZED_UNITS = {
+    "ps2_memory.obj", "ps2_runtime.obj", "ps2_vu1_core.obj",
+    "ps2_vu1_upper.cpp.obj", "ps2_vu1_lower.cpp.obj", "EeScheduler.obj",
+    "ps2_vu0_fmac.cpp.obj", "research_vu_boundaries.cpp.obj",
+}
+
+
+def optimized_manifest(manifest):
+    # A recipe can also be used by unselected units. Only redirect the selected members.
+    # Unrelated EE/IOP modules intentionally share four basenames.
+    names = [m["member"] for m in manifest["members"]]
+    if len(names) != 59 or any(names.count(name) != 1 for name in OPTIMIZED_UNITS):
+        raise ValueError("Unexpected host archive layout")
+    replacements = {}
+    for member in manifest["members"]:
+        if member["member"] not in OPTIMIZED_UNITS:
+            continue
+        index = member["recipe"]
+        if index not in replacements:
+            flags = manifest["recipes"][index].copy()
+            if (any(flags.count(k) != 1 for k in ("/O2", "/Ob2", "/fp:strict")) or
+                    any(k.startswith(("/GL", "/arch:", "/fp:fast", "/fp:contract")) for k in flags)):
+                raise ValueError("Unexpected floating-point or optimization mode")
+            pos = flags.index("/Ob2")
+            flags[pos:pos + 1] = ["/GL", "/Ob3", "/arch:AVX2"]
+            replacements[index] = len(manifest["recipes"])
+            manifest["recipes"].append(flags)
+        member["recipe"] = replacements[index]
+    manifest["optimized_host"] = sorted(OPTIMIZED_UNITS)
+
+
 def prepare(roots, out, manifest, engines):
     files = [resolve(roots, name) for name, _ in manifest["files"]]
     check_inputs(files, manifest)
@@ -184,7 +216,8 @@ def prepare(roots, out, manifest, engines):
         raise ValueError("The host runtime must contain 59 archive members")
     archive = out / "ae3_research_runtime.lib"
     write_response(out / "archive.rsp", ["/nologo", "/machine:x64", f"/out:{archive}",
-                                        *(str(unit["target"]) for unit in units)])
+                                        *(str(unit["target"]) for unit in units),
+                                        *(["/LTCG"] if manifest.get("optimized_host") else [])])
     write_json(out / "plan.json", {"ordered_units": [{"prior_member": unit["prior_member"]} for unit in units]})
     return files, units, projections, engine_receipts
 
@@ -239,6 +272,11 @@ def execute(tool, args, folder, log, env):
 def build(roots, out, manifest, prepared, tools, jobs):
     files, units, projections, engines = prepared
     compiler, librarian, env, sdk = tools
+    toolset = None
+    if manifest.get("optimized_host"):
+        sys.path.insert(0, str(HERE.parents[2] / "release"))
+        import ee_hot
+        toolset = ee_hot.toolset(compiler)
 
     def compile_member(unit):
         folder = unit["target"].parent
@@ -264,9 +302,12 @@ def build(roots, out, manifest, prepared, tools, jobs):
     if [Path(line.strip().strip('"')).name for line in members if line.strip()] != [
             unit["prior_member"] for unit in units]:
         raise ValueError("Archive member order differs from the host build manifest")
+    if toolset and ee_hot.toolset(compiler) != toolset:
+        raise ValueError("The MSVC toolset changed while building the host archive")
     write_json(out / "receipt.json", {"complete": True, "archive": {"path": str(archive),
                "sha256": sha(archive), "bytes": archive.stat().st_size}, "objects": objects,
-               "archive_order_checked": True, "microvu_primary": engines.get("primary"),
+               "archive_order_checked": True, "optimized_host": manifest.get("optimized_host", []),
+               "toolset": toolset, "microvu_primary": engines.get("primary"),
                "microvu_secondary": engines.get("secondary"),
                "ffmpeg": "8.1" if "FFMPEG" in roots else "7.1", "guest_runs": 0, "game_links": 0})
     print(f"Built the 59-member source archive: {archive}")
@@ -289,6 +330,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", required=True, type=Path, help="Fresh output directory outside the input roots")
     parser.add_argument("--prepare-only", action="store_true", help="Check the source inputs without running MSVC")
     parser.add_argument("--jobs", type=int, choices=(1, 2), default=2)
+    parser.add_argument("--optimize-host", action="store_true")
     args = parser.parse_args()
     try:
         roots = {name: path.resolve(strict=True) for name, path in
@@ -301,6 +343,8 @@ if __name__ == "__main__":
             bind_late_bosses_header(manifest)
         if args.ffmpeg_mpeg2 is not None:
             bind_ffmpeg_headers(roots, manifest, args.ffmpeg_mpeg2)
+        if args.optimize_host:
+            optimized_manifest(manifest)
         out = args.out.resolve()
         if out.exists() or any(out.is_relative_to(root) for root in roots.values()):
             raise ValueError("Choose a fresh output directory outside the host source inputs")

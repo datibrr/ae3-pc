@@ -733,7 +733,7 @@ diff --git a/gs_module_v2.cpp b/gs_module_v2.cpp
 new file mode 100644
 --- /dev/null
 +++ b/gs_module_v2.cpp
-@@ -0,0 +1,872 @@
+@@ -0,0 +1,961 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#define AE3_GS_MODULE_BUILD
 +#include "PrecompiledHeader.h"
@@ -756,6 +756,7 @@ new file mode 100644
 +#include <cerrno>
 +#include <chrono>
 +#include <filesystem>
++#include "atlas_blocks.h"
 +#include <stdexcept>
 +#ifndef AE3_GS_GPU_CLUT_LATCH_DIAGNOSTICS
 +#define AE3_GS_GPU_CLUT_LATCH_DIAGNOSTICS 1
@@ -851,11 +852,13 @@ new file mode 100644
 +    {
 +        require(owner==GetCurrentThreadId() && g_gs_device && g_gs_renderer,"GS call requires initialized owning thread");
 +        require(!presentationReadbackFailed,"GS presentation readback failed; close the device");
++        require(!atlas_shadow::view.failed,"GS CT32 staging readback failed; close the device");
 +    }
 +    void failPresentationReadback() noexcept
 +    {
 +        presentationReadback={};
 +        presentationReadbackFailed=true;
++        if (atlas_shadow::view.n || atlas_shadow::tail.palette) atlas_shadow::fail();
 +    }
 +    template<class F> int call(F&& fn) noexcept
 +    {
@@ -865,7 +868,10 @@ new file mode 100644
 +        {
 +            require(std::fesetenv(FE_DFL_ENV)==0,"Cannot select isolated GS host floating environment");
 +            _mm_setcsr(0x1f80);
-+            fn(); return 1;
++            fn();
++            if (owner==GetCurrentThreadId())
++                require(!atlas_shadow::view.failed,"GS CT32 staging readback failed; close the device");
++            return 1;
 +        }
 +        catch (const std::exception& e) { last_error=e.what(); return 0; }
 +        catch (...) { last_error="Unknown GS module exception"; return 0; }
@@ -921,7 +927,7 @@ new file mode 100644
 +            source=g_gs_renderer->LookupPaletteSource(t.CBP,PSMCT32,0,offset,&scale,GSVector2i(16,16));
 +        }
 +        if (!source) { AE3_GPU_CLUT_COUNT(targetFallback); return false; }
-+        if (!c.m_gpu_clut8)
++        atlas_shadow::paletteReader(); if (!c.m_gpu_clut8)
 +            c.m_gpu_clut8=g_gs_device->CreateRenderTarget(256,1,GSTexture::Format::Color,false);
 +        if (!c.m_gpu_clut8) { AE3_GPU_CLUT_COUNT(targetFallback); return false; }
 +        // The existing CLUT8 shader snapshots all 256 entries on the ordered GPU queue.
@@ -999,6 +1005,24 @@ new file mode 100644
 +        return true;
 +    }
 +
++    static void pending(GSClut& c, const GIFRegTEX0& t, const GIFRegTEXCLUT& layout) noexcept
++    {
++        // GSClut::WriteTest already advanced CBP. Apply Write's metadata exactly once.
++        c.m_write.TEX0=t;
++        c.m_write.TEXCLUT=layout;
++        c.m_read.dirty=true;
++        c.m_write.dirty=0;
++    }
++    static void commitSnapshot(GSLocalMemory& mem, const u32* words) noexcept
++    {
++        GSClut::WriteCLUT_T32_I8_CSM1(words,mem.m_clut.m_clut,0);
++    }
++    static void commit(GSLocalMemory& mem) noexcept
++    {
++        // Only the data portion of WriteCLUT32_I8_CSM1. Newer dirty and CBP
++        // changes must survive, and the 1 KiB wrap mirror is not rewritten.
++        GSClut::WriteCLUT_T32_I8_CSM1(reinterpret_cast<const u32*>(mem.BlockPtr32(0,0,0,1)),mem.m_clut.m_clut,0);
++    }
 +    static void seed(GSClut& c,const uint8_t* words,const uint8_t* cbp)
 +    {
 +        std::memcpy(c.m_clut,words,1024);
@@ -1009,21 +1033,64 @@ new file mode 100644
 +        c.m_read.dirty=true; c.m_read.adirty=true;
 +    }
 +    static void read(GSClut& c,uint8_t* words,uint8_t* cbp)
-+    { materializeGpu(c,Ae3GpuClutMaterializeReason::Export); std::memcpy(words,c.m_clut,1024); std::memcpy(cbp,c.m_CBP,8); }
++    { atlas_shadow::paletteReader(); materializeGpu(c,Ae3GpuClutMaterializeReason::Export); std::memcpy(words,c.m_clut,1024); std::memcpy(cbp,c.m_CBP,8); }
 +};
++void atlas_shadow::materializeTailPalette() noexcept
++{
++    if (!tail.palette) return;
++    if (view.failed || !g_gs_device || !tail.owner || gpuClutLatch.owner) return fail();
++    try
++    {
++        const GSVector4i r(0,0,16,16);
++        auto t=g_gs_device->CreateDownloadTexture(16,16,GSTexture::Format::Color);
++        if (!t) return fail();
++        t->CopyFromTexture(r,tail.palette.get(),r,0,true);
++        t->Flush();
++        if (!t->Map(r)) return fail();
++        const u32 pitch=t->GetMapPitch();
++        if (!t->GetMapPointer() || pitch<64 || pitch>0xfffff || (pitch & 3))
++        {
++            t->Unmap();
++            return fail();
++        }
++        alignas(64) u32 words[256];
++        packTail(words,const_cast<u8*>(t->GetMapPointer()),pitch);
++        t->Unmap();
++        Ae3GsClutAccess::commitSnapshot(*tail.owner,words);
++        releaseTailPalette();
++    }
++    catch (...) { fail(); }
++}
++
++void atlas_shadow::commitClut(GSLocalMemory& mem) noexcept
++{
++    Ae3GsClutAccess::commit(mem);
++}
++void atlas_shadow::deferClut(GSClut& c, const GIFRegTEX0& t, const GIFRegTEXCLUT& layout) noexcept
++{
++    if (!view.n || !view.memory || &view.memory->m_clut != &c || !view.covered ||
++        !exactClut(t) || gpuClutLatch.owner)
++        return fail();
++    Ae3GsClutAccess::pending(c,t,layout);
++    view.paletteAfter = view.n;
++    view.marked = true;
++    view.writing = false;
++}
 +bool ae3GpuClutTryLoad(GSClut& c,const GIFRegTEX0& t,const GIFRegTEXCLUT& tc)
 +{ return Ae3GsClutAccess::tryGpuLoad(c,t,tc); }
 +bool ae3GpuClutRead32(GSClut& c,const GIFRegTEX0& t,const GIFRegTEXA& ta)
-+{ return Ae3GsClutAccess::readGpu(c,t,ta); }
++{ atlas_shadow::paletteReader(); return Ae3GsClutAccess::readGpu(c,t,ta); }
 +bool ae3GpuClutAlpha(GSClut& c,int& low,int& high)
-+{ return Ae3GsClutAccess::gpuAlpha(c,low,high); }
++{ atlas_shadow::paletteReader(); return Ae3GsClutAccess::gpuAlpha(c,low,high); }
 +void ae3GpuClutDiscardForFullWrite(GSClut& c,const GIFRegTEX0& t)
 +{ Ae3GsClutAccess::discardForFullWrite(c,t); }
 +void ae3GpuClutMaterialize(GSClut& c,Ae3GpuClutMaterializeReason reason)
-+{ Ae3GsClutAccess::materializeGpu(c,reason); }
++{ if (!(atlas_shadow::view.writing && reason==Ae3GpuClutMaterializeReason::Write))
++        atlas_shadow::paletteReader();
++    Ae3GsClutAccess::materializeGpu(c,reason); }
 +void ae3GpuClutRequireCpuValues(const u32* values)
 +{
-+    if (gpuClutLatch.owner && values==static_cast<const u32*>(*gpuClutLatch.owner))
++    atlas_shadow::paletteReader(); if (gpuClutLatch.owner && values==static_cast<const u32*>(*gpuClutLatch.owner))
 +    { AE3_GPU_CLUT_COUNT(cpuValues); Ae3GsClutAccess::materializeGpu(*gpuClutLatch.owner,Ae3GpuClutMaterializeReason::CpuValues); }
 +}
 +
@@ -1204,7 +1271,13 @@ new file mode 100644
 +                    "AE3_GS_RESOLUTION_SCALE accepts 1, 2 or 3");
 +            resolutionScale=scaleOption[0]-'0';
 +        }
-+        owner=GetCurrentThreadId(); last_error.clear(); g_ae3_resource_root=resourcePath.lexically_normal();
++        owner=GetCurrentThreadId(); last_error.clear();
++        atlas_shadow::view={};
++        atlas_shadow::tail={};
++        atlas_shadow::view.collecting=(resolutionScale==2 || resolutionScale==3);
++        atlas_shadow::view.rows=atlas_shadow::view.collecting
++            ? atlas_shadow::wideRows : atlas_shadow::normalRows;
++        g_ae3_resource_root=resourcePath.lexically_normal();
 +        rawInputMode=RawInputMode::Unset;
 +        forgetGpuClut();
 +#if AE3_GS_GPU_CLUT_LATCH_DIAGNOSTICS
@@ -1252,6 +1325,8 @@ new file mode 100644
 +        Ae3GsDeviceAccess::completeBeforeReset(static_cast<GSDevice11&>(*g_gs_device));
 +        downloadAll();
 +        std::vector<uint8_t> memory(4194304);
++        atlas_shadow::materializeAll(g_gs_renderer->m_mem);
++        require(!atlas_shadow::view.failed,"GS readback failed before reset");
 +        std::memcpy(memory.data(),g_gs_renderer->m_mem.m_vm8,memory.size());
 +        ae3GpuClutMaterialize(g_gs_renderer->m_mem.m_clut,Ae3GpuClutMaterializeReason::Reset);
 +        g_gs_renderer->Reset(true);
@@ -1270,8 +1345,11 @@ new file mode 100644
 +        // discards the owned ticket and never polls a failed device again.
 +        presentationReadback={};
 +        // Destroy may flush pending draws: keep their historical palette alive until it returns.
++        if (g_gs_renderer && atlas_shadow::view.collecting && !atlas_shadow::view.failed)
++            atlas_shadow::materializeAll(g_gs_renderer->m_mem);
 +        if (g_gs_renderer) { g_gs_renderer->Destroy(); forgetGpuClut(); g_gs_renderer.reset(); }
 +        else forgetGpuClut();
++        atlas_shadow::shutdown(nullptr);
 +        if (g_gs_device) { g_gs_device->Destroy(); g_gs_device.reset(); }
 +        GSCodeReserve::GetInstance().Release(); gs_code_memory.reset();
 +        if (ImGui::GetCurrentContext()) ImGui::DestroyContext();
@@ -1293,15 +1371,21 @@ new file mode 100644
 +        if (gpuClutEnabled) std::fprintf(stderr,"[ae3-gpu-clut] diagnostics=off latch_mode=on\n");
 +#endif
 +        gpuClutEnabled=false;
++        const bool ok=!atlas_shadow::view.failed;
++        atlas_shadow::view={};
++        require(ok,"GS CT32 staging failed before close");
 +    });
 +}
 +AE3_GS_API int ae3_gs_seed(const uint8_t* vram,uint32_t bytes,const uint8_t* clut,uint32_t clutBytes,const uint8_t* cbp,uint32_t cbpBytes)
 +{
 +    return call([&] {
 +        requireOwner(); require(vram && bytes==4194304 && clut && clutBytes==1024 && cbp && cbpBytes==8,"Invalid replay seed sizes");
++        atlas_shadow::materializeAll(g_gs_renderer->m_mem);
++        require(!atlas_shadow::view.failed,"GS CT32 staging readback failed; close the device");
 +        ae3GpuClutMaterialize(g_gs_renderer->m_mem.m_clut,Ae3GpuClutMaterializeReason::Seed);
 +        g_gs_renderer->Reset(true);
 +        coherentPrivileged=false;
++        atlas_shadow::materializeAll(g_gs_renderer->m_mem);
 +        std::memcpy(g_gs_renderer->m_mem.m_vm8,vram,bytes);
 +        Ae3GsClutAccess::seed(g_gs_renderer->m_mem.m_clut,clut,cbp);
 +        rawInputMode=RawInputMode::Unset;
@@ -1376,6 +1460,7 @@ new file mode 100644
 +        }
 +        downloadAll(); const auto read=GSLocalMemory::m_psm[psm].rp;
 +        require(read!=nullptr,"GS pixel read has no format implementation");
++        atlas_shadow::materializeAll(g_gs_renderer->m_mem);
 +        *value=(g_gs_renderer->m_mem.*read)(static_cast<int>(x),static_cast<int>(y),base,bw);
 +    });
 +}
@@ -1395,6 +1480,7 @@ new file mode 100644
 +        g_gs_renderer->InvalidateVideoMem(blit,GSVector4i(x,y,x+1,y+1));
 +        const auto write=GSLocalMemory::m_psm[psm].wp;
 +        require(write!=nullptr,"GS pixel write has no format implementation");
++        atlas_shadow::materializeAll(g_gs_renderer->m_mem);
 +        (g_gs_renderer->m_mem.*write)(static_cast<int>(x),static_cast<int>(y),value,base,bw);
 +        g_gs_renderer->m_mem.m_clut.InvalidateRange(0,16384,false);
 +    });
@@ -1403,6 +1489,7 @@ new file mode 100644
 +{
 +    return call([&] {
 +        requireOwner(); require(out && bytes==4194304,"Snapshot requires exact4MiB destination");
++        atlas_shadow::materializeAll(g_gs_renderer->m_mem);
 +        downloadAll(); std::memcpy(out,g_gs_renderer->m_mem.m_vm8,bytes);
 +    });
 +}
@@ -1447,6 +1534,7 @@ new file mode 100644
 +    const int status=call([&] {
 +        requireOwner(); const auto* p=reinterpret_cast<const GSPrivRegSet*>(privileged.data());
 +        require(coherentPrivileged && field<=1 && field==((p->CSR.U64>>13)&1),"Frame requires coherent scalar snapshot and exact CSR.FIELD");
++        atlas_shadow::finishField(g_gs_renderer->m_mem);
 +        observedFrame={}; timingUnresolved=false;
 +        g_gs_renderer->Flush(GSFlushReason::VSYNC); g_gs_renderer->VSync(field,true,false);
 +        require(observedFrame.seen,"Original VSync did not report its presentation result");
@@ -1595,6 +1683,7 @@ new file mode 100644
 +{
 +    return call([&] {
 +        requireOwner(); require(value && offset%4==0 && offset<=4194300,"Invalid raw GS-memory word observation");
++        atlas_shadow::materializeAll(g_gs_renderer->m_mem);
 +        std::memcpy(value,g_gs_renderer->m_mem.m_vm8+offset,4);
 +    });
 +}
@@ -1876,15 +1965,24 @@ diff --git a/pcsx2/pcsx2/GS/GSLocalMemoryMultiISA.cpp b/pcsx2/pcsx2/GS/GSLocalMe
 diff --git a/pcsx2/pcsx2/GS/GSState.cpp b/pcsx2/pcsx2/GS/GSState.cpp
 --- a/pcsx2/pcsx2/GS/GSState.cpp
 +++ b/pcsx2/pcsx2/GS/GSState.cpp
-@@ -14,6 +14,7 @@
+@@ -14,6 +14,8 @@
   */
  
  #include "PrecompiledHeader.h"
 +#include "ae3_gpu_clut_latch.h"
++#include "atlas_blocks.h"
  #include "GS/GSState.h"
  #include "GS/GSDump.h"
  #include "GS/GSGL.h"
-@@ -335,12 +336,17 @@
+@@ -143,6 +145,7 @@
+ 
+ void GSState::Reset(bool hardware_reset)
+ {
++	atlas_shadow::materializeAll(m_mem);
+ 	Flush(GSFlushReason::RESET);
+ 
+ 	// FIXME: bios logo not shown cut in half after reset, missing graphics in GoW after first FMV
+@@ -335,12 +338,17 @@
  	return (m_regs->SYNCV.VFP & 0x1) && m_regs->SMODE1.CMOD;
  }
  
@@ -1902,7 +2000,7 @@ diff --git a/pcsx2/pcsx2/GS/GSState.cpp b/pcsx2/pcsx2/GS/GSState.cpp
  	const u8 Colorburst = m_regs->SMODE1.CMOD; // Subcarrier frequency
  	const u8 PLL_Divider = m_regs->SMODE1.LC;  // Phased lock loop divider
  
-@@ -848,7 +854,7 @@
+@@ -848,7 +856,7 @@
  
  	m_env.CTXT[i].TEX0 = TEX0;
  
@@ -1911,16 +2009,84 @@ diff --git a/pcsx2/pcsx2/GS/GSState.cpp b/pcsx2/pcsx2/GS/GSState.cpp
  	{
  		GIFRegBITBLTBUF BITBLTBUF;
  		GSVector4i r;
-@@ -890,6 +896,8 @@
+@@ -874,7 +882,11 @@
+ 
+ 			// Invalidating videomem is slow, so *only* do it when it's definitely a CLUT draw in HW mode.
+ 			for (int j = 0; j < blocks; j++, BITBLTBUF.SBP++)
+-				InvalidateLocalMem(BITBLTBUF, r, true);
++            {
++                const atlas_shadow::Lookup guard(j <= 1 && blocks == 4 && atlas_shadow::exactClut(TEX0) &&
++                    TEX0.CLD == 2 && TEX0.TW == 1 && TEX0.TH == 1 && BITBLTBUF.SBP == u32(j));
++                InvalidateLocalMem(BITBLTBUF, r, true);
++            }
+ 		}
+ 		else
+ 		{
+@@ -890,7 +902,13 @@
  			InvalidateLocalMem(BITBLTBUF, r, true);
  		}
  
+-		m_mem.m_clut.Write(m_env.CTXT[i].TEX0, m_env.TEXCLUT);
 +		// Only this proven full replacement can retire the obsolete GPU snapshot.
 +		ae3GpuClutDiscardForFullWrite(m_mem.m_clut,m_env.CTXT[i].TEX0);
- 		m_mem.m_clut.Write(m_env.CTXT[i].TEX0, m_env.TEXCLUT);
++		atlas_shadow::beforeClut(m_mem, m_env.CTXT[i].TEX0, m_env.TEXCLUT);
++		if (atlas_shadow::view.writing)
++            atlas_shadow::deferClut(m_mem.m_clut, m_env.CTXT[i].TEX0, m_env.TEXCLUT);
++        else
++            m_mem.m_clut.Write(m_env.CTXT[i].TEX0, m_env.TEXCLUT);
  	}
  
-@@ -2310,6 +2318,11 @@
+ 	constexpr u64 mask = 0x1f78001fffffffffull; // TBP0 TBW PSM TW TH TCC TFX CPSM CSA
+@@ -1504,6 +1522,7 @@
+ 
+ 	const GSLocalMemory::writeImage wi = GSLocalMemory::m_psm[m_env.BITBLTBUF.DPSM].wi;
+ 
++	atlas_shadow::beforeTransfer(m_mem, m_env.BITBLTBUF, m_env.TRXPOS, m_env.TRXREG, false, m_tr.x, m_tr.y, len);
+ 	wi(m_mem, m_tr.x, m_tr.y, &m_tr.buff[m_tr.start], len, m_env.BITBLTBUF, m_env.TRXPOS, m_env.TRXREG);
+ 
+ 	m_tr.start += len;
+@@ -1871,6 +1890,7 @@
+ 			// received all data in one piece, no need to buffer it
+ 			InvalidateVideoMem(blit, r);
+ 
++			atlas_shadow::beforeTransfer(m_mem, blit, m_env.TRXPOS, m_env.TRXREG, false, m_tr.x, m_tr.y, m_tr.total);
+ 			psm.wi(m_mem, m_tr.x, m_tr.y, mem, m_tr.total, blit, m_env.TRXPOS, m_env.TRXREG);
+ 
+ 			m_tr.start = m_tr.end = m_tr.total;
+@@ -1917,6 +1937,7 @@
+ 		InvalidateLocalMem(m_env.BITBLTBUF, r);
+ 
+ 	// Read the image all in one go.
++	atlas_shadow::beforeTransfer(m_mem, m_env.BITBLTBUF, m_env.TRXPOS, m_env.TRXREG, true, m_tr.x, m_tr.y, m_tr.total);
+ 	m_mem.ReadImageX(m_tr.x, m_tr.y, m_tr.buff, m_tr.total, m_env.BITBLTBUF, m_env.TRXPOS, m_env.TRXREG);
+ 
+ 	if (GSConfig.DumpGSData && GSConfig.SaveRT && s_n >= GSConfig.SaveN)
+@@ -1982,6 +2003,8 @@
+ 
+ 	if (m_env.TRXDIR.XDIR == 3)
+ 		return;
++
++	atlas_shadow::beforePageMove(m_mem, m_env.BITBLTBUF, m_env.TRXPOS, m_env.TRXREG, m_env.TRXDIR.XDIR);
+ 
+ 	int sx = m_env.TRXPOS.SSAX;
+ 	int sy = m_env.TRXPOS.SSAY;
+@@ -2186,6 +2209,7 @@
+ 
+ void GSState::SoftReset(u32 mask)
+ {
++	atlas_shadow::materializeAll(m_mem);
+ 	if (mask & 1)
+ 	{
+ 		memset(&m_path[0], 0, sizeof(GIFPath));
+@@ -2231,6 +2255,7 @@
+ 
+ 	if (m_tr.start == 0)
+ 	{
++		atlas_shadow::materializeAll(m_mem);
+ 		m_mem.ReadImageX(tb.x, tb.y, m_tr.buff, m_tr.total, BITBLTBUF, TRXPOS, TRXREG);
+ 		m_tr.start += m_tr.total;
+ 	}
+@@ -2310,6 +2335,11 @@
  							size--;
  						} while (path.StepReg() && size > 0 && path.reg != 0);
  					}
@@ -1932,6 +2098,22 @@ diff --git a/pcsx2/pcsx2/GS/GSState.cpp b/pcsx2/pcsx2/GS/GSState.cpp
  
  					// all data available? usually is
  
+@@ -2525,6 +2555,7 @@
+ 	data += sizeof(GIFReg); // obsolite
+ 	WriteState(data, &m_tr.x);
+ 	WriteState(data, &m_tr.y);
++	atlas_shadow::materializeAll(m_mem);
+ 	WriteState(data, m_mem.m_vm8, m_mem.m_vmsize);
+ 
+ 	for (GIFPath& path : m_path)
+@@ -2631,6 +2662,7 @@
+ 	data += sizeof(GIFReg); // obsolite
+ 	ReadState(&m_tr.x, data);
+ 	ReadState(&m_tr.y, data);
++	atlas_shadow::materializeAll(m_mem);
+ 	ReadState(m_mem.m_vm8, data, m_mem.m_vmsize);
+ 
+ 	m_tr.total = 0; // TODO: restore transfer state
 diff --git a/pcsx2/pcsx2/GS/Renderers/DX11/GSDevice11.h b/pcsx2/pcsx2/GS/Renderers/DX11/GSDevice11.h
 --- a/pcsx2/pcsx2/GS/Renderers/DX11/GSDevice11.h
 +++ b/pcsx2/pcsx2/GS/Renderers/DX11/GSDevice11.h
@@ -1946,15 +2128,54 @@ diff --git a/pcsx2/pcsx2/GS/Renderers/DX11/GSDevice11.h b/pcsx2/pcsx2/GS/Rendere
 diff --git a/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
 --- a/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
 +++ b/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
-@@ -14,6 +14,7 @@
+@@ -14,7 +14,9 @@
   */
  
  #include "PrecompiledHeader.h"
 +#include "ae3_gpu_clut_latch.h"
  #include "GSTextureCache.h"
++#include "GS/GSBlock.h"
  #include "GSTextureReplacements.h"
  #include "GSRendererHW.h"
-@@ -4714,6 +4715,27 @@
+ #include "GS/GSState.h"
+@@ -23,6 +25,7 @@
+ #include "GS/GSUtil.h"
+ #include "GS/GSXXH.h"
+ #include "common/BitUtils.h"
++#include "atlas_blocks.h"
+ #include "common/HashCombine.h"
+ 
+ #ifdef __APPLE__
+@@ -64,10 +67,12 @@
+ 		for (auto t : m_dst[type])
+ 			Read(t, t->m_drawn_since_read);
+ 	}
++	atlas_shadow::materializeAll(g_gs_renderer->m_mem);
+ }
+ 
+ void GSTextureCache::RemoveAll()
+ {
++	atlas_shadow::removeAll(g_gs_renderer ? &g_gs_renderer->m_mem : nullptr);
+ 	m_src.RemoveAll();
+ 
+ 	for (int type = 0; type < 2; type++)
+@@ -4248,6 +4253,7 @@
+ 
+ 		if (lmtex_mapped)
+ 		{
++			atlas_shadow::beforeAccess(g_gs_renderer->m_mem, lm_off, rect);
+ 			psm.rtx(g_gs_renderer->m_mem, lm_off, rect, lmtex_map.bits + dst_y * lmtex_map.pitch + dst_x * sizeof(u32),
+ 				lmtex_map.pitch, TEXA);
+ 		}
+@@ -4255,6 +4261,7 @@
+ 		{
+ 			// Slow for DX11... page_width * 4 should still be 32 byte aligned for AVX.
+ 			const int pitch = page_width * sizeof(u32);
++			atlas_shadow::beforeAccess(g_gs_renderer->m_mem, lm_off, rect);
+ 			psm.rtx(g_gs_renderer->m_mem, lm_off, rect, s_unswizzle_buffer, pitch, TEXA);
+ 			lmtex->Update(rect, s_unswizzle_buffer, pitch);
+ 		}
+@@ -4714,6 +4721,27 @@
  
  GSTexture* GSTextureCache::LookupPaletteSource(u32 CBP, u32 CPSM, u32 CBW, GSVector2i& offset, float* scale, const GSVector2i& size)
  {
@@ -1982,7 +2203,7 @@ diff --git a/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/pcsx2/GS/Ren
  	for (auto t : m_dst[RenderTarget])
  	{
  		if (!t->m_used)
-@@ -4730,7 +4752,7 @@
+@@ -4730,7 +4758,7 @@
  			this_offset.x = 0;
  			this_offset.y = 0;
  		}
@@ -1991,12 +2212,10 @@ diff --git a/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/pcsx2/GS/Ren
  				 t->m_TEX0.TBP0 < CBP && t->m_end_block >= CBP)
  		{
  			// Somewhere within this target, can we find it?
-@@ -4768,6 +4790,29 @@
- 			}
- 			if (is_dirty)
+@@ -4770,6 +4798,29 @@
  				continue;
-+		}
-+
+ 		}
+ 
 +		if (g_ae3GpuClutProofRequested)
 +		{
 +			const GSVector4i area(this_offset.x,this_offset.y,this_offset.x+16,this_offset.y+16);
@@ -2018,10 +2237,153 @@ diff --git a/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/pcsx2/GS/Ren
 +				if (a>=(4194304u/4u) || b>=(4194304u/4u) || a!=b) { identical=false; break; }
 +			}
 +			if (!identical) continue;
- 		}
- 
++		}
++
  		offset = this_offset;
-@@ -6006,6 +6051,7 @@
+ 		*scale = t->m_scale;
+ 		return t->m_texture;
+@@ -4781,6 +4832,58 @@
+ std::shared_ptr<GSTextureCache::Palette> GSTextureCache::LookupPaletteObject(const u32* clut, u16 pal, bool need_gs_texture)
+ {
+ 	return m_palette_map.LookupPalette(clut, pal, need_gs_texture);
++}
++
++// Complete, non-aliasing CT32 blocks only. Keep the existing per-pixel writer on the edges.
++static bool WriteReadbackBlocks32(GSLocalMemory& mem, u8* bits, u32 pitch, const GSOffset& off,
++    const GSVector4i& r, u32 write_mask)
++{
++    if (write_mask != 0xffffffffu || off.psm() != PSMCT32 || off.bp() != 0 || !off.bw() ||
++        r.x < 0 || r.y < 0 || r.z > 2048 || r.w > 2048 || r.z > int(off.bw() * 64) ||
++        r.x >= r.z || r.y >= r.w || ((r.w + 31) / 32) * off.bw() > 512 ||
++        pitch < u32(r.width() * 4) || pitch > 0xfffffu || (pitch & 3) ||
++        (reinterpret_cast<uintptr_t>(bits) & 3) || (reinterpret_cast<uintptr_t>(mem.BlockPtr(0)) & 31))
++        return false;
++
++    const int left = (r.x + 7) & ~7;
++    const int top = (r.y + 7) & ~7;
++    const int right = r.z & ~7;
++    const int bottom = r.w & ~7;
++    if (left >= right || top >= bottom)
++        return false;
++
++    const auto source = [&](int x, int y) { return bits + (y - r.y) * pitch + (x - r.x) * 4; };
++    const auto edge = [&](int x, int y, int z, int w) {
++        if (x < z && y < w)
++            mem.WritePixel32(source(x, y), pitch, off, GSVector4i(x, y, z, w));
++    };
++    edge(r.x, r.y, r.z, top);
++    edge(r.x, top, left, bottom);
++    edge(right, top, r.z, bottom);
++    edge(r.x, bottom, r.z, r.w);
++
++    GSOffset::BNHelper bn = off.bnMulti(left, top);
++    for (int y = top; y < bottom; y += 8, bn.nextBlockY())
++    {
++        for (int x = left; x < right; x += 8, bn.nextBlockX())
++            CURRENT_ISA::GSBlock::WriteBlock32<0, 0xffffffffu>(mem.BlockPtr(bn.value()), source(x, y), pitch);
++    }
++    return true;
++}
++
++void atlas_shadow::packTail(u32* words, u8* pixels, u32 pitch) noexcept
++{
++    for (unsigned i = 0; i < 4; ++i)
++    {
++        auto* src = pixels + (i / 2) * 8 * pitch + (i % 2) * 32;
++        CURRENT_ISA::GSBlock::WriteBlock32<0, 0xffffffffu>(reinterpret_cast<u8*>(words + i * 64), src, pitch);
++    }
++}
++
++void atlas_shadow::writeRect(GSLocalMemory& mem, u8* pixels, u32 pitch, const GSOffset& off, const GSVector4i& r)
++{
++    if (!WriteReadbackBlocks32(mem, pixels, pitch, off, r, 0xffffffffu))
++        mem.WritePixel32(pixels, pitch, off, r, 0xffffffffu);
+ }
+ 
+ void GSTextureCache::Read(Target* t, const GSVector4i& r)
+@@ -4864,8 +4967,15 @@
+ 	const GSVector4i drc(0, 0, r.width(), r.height());
+ 	const bool direct_read = (t->m_type == RenderTarget && t->m_scale == 1.0f && ps_shader == ShaderConvert::COPY);
+ 
+-	if (!PrepareDownloadTexture(drc.z, drc.w, fmt, dltex))
+-		return;
++	const bool observe = atlas_shadow::prepare(g_gs_renderer->m_mem, t, t->m_texture, r,
++        !direct_read && t->m_type == RenderTarget && (t->m_scale == 2.0f || t->m_scale == 3.0f) &&
++        TEX0.TBP0 == 0 && TEX0.TBW == 8 && TEX0.PSM == PSMCT32 && write_mask == 0xffffffffu &&
++        fmt == GSTexture::Format::Color && ps_shader == ShaderConvert::COPY &&
++        GSConfig.Renderer == GSRendererType::DX11 && !GSConfig.DumpGSData &&
++        !GSConfig.LoadTextureReplacements && !GSConfig.DumpReplaceableTextures &&
++        GSConfig.GetSkipCountFunctionId < 0 && GSConfig.BeforeDrawFunctionId < 0 && GSConfig.MoveHandlerFunctionId < 0);
++    if (!observe && (!PrepareDownloadTexture(drc.z, drc.w, fmt, dltex) || !*dltex))
++        return;
+ 
+ 	if (direct_read)
+ 	{
+@@ -4874,15 +4984,30 @@
+ 	else
+ 	{
+ 		GSTexture* tmp = g_gs_device->CreateRenderTarget(drc.z, drc.w, fmt, false);
++        if (!tmp && observe && atlas_shadow::view.heldWords)
++        {
++            atlas_shadow::submitThrough(atlas_shadow::view.n, atlas_shadow::fullyReplaced());
++            if (atlas_shadow::view.failed)
++                return;
++            tmp = g_gs_device->CreateRenderTarget(drc.z, drc.w, fmt, false);
++        }
+ 		if (tmp)
+ 		{
+ 			g_gs_device->StretchRect(t->m_texture, src, tmp, GSVector4(drc), ps_shader, false);
+ 			g_perfmon.Put(GSPerfMon::TextureCopies, 1);
+-			dltex->get()->CopyFromTexture(drc, tmp, drc, 0, true);
++            if (observe)
++            {
++                atlas_shadow::copy(tmp, r, drc);
++                if (tmp)
++                    g_gs_device->Recycle(tmp);
++                return;
++            }
++            dltex->get()->CopyFromTexture(drc, tmp, drc, 0, true);
+ 			g_gs_device->Recycle(tmp);
+ 		}
+ 		else
+ 		{
++			if (observe) { atlas_shadow::materializeAll(g_gs_renderer->m_mem); atlas_shadow::fail(); }
+ 			Console.Error("Failed to allocate temporary %dx%d target for read.", drc.z, drc.w);
+ 			return;
+ 		}
+@@ -4936,6 +5061,7 @@
+ 	if (m_color_download_texture->Map(drc))
+ 	{
+ 		const GSOffset off = g_gs_renderer->m_mem.GetOffset(t->m_TEX0.TBP0, t->m_TEX0.TBW, t->m_TEX0.PSM);
++		atlas_shadow::materializeAll(g_gs_renderer->m_mem);
+ 		g_gs_renderer->m_mem.WritePixel32(
+ 			const_cast<u8*>(m_color_download_texture->GetMapPointer()), m_color_download_texture->GetMapPitch(), off, r);
+ 		m_color_download_texture->Unmap();
+@@ -5224,6 +5350,7 @@
+ 			const GSVector4i map_r(r - tex_r.xyxy());
+ 			if (m_texture->Map(m, &map_r, layer))
+ 			{
++				atlas_shadow::beforeAccess(g_gs_renderer->m_mem, off, r);
+ 				rtx(mem, off, r, m.bits, m.pitch, m_TEXA);
+ 				m_texture->Unmap();
+ 				continue;
+@@ -5234,6 +5361,7 @@
+ 		if (rint.width() == 0 || rint.height() == 0)
+ 			continue;
+ 
++		atlas_shadow::beforeAccess(g_gs_renderer->m_mem, off, r);
+ 		rtx(mem, off, r, s_unswizzle_buffer, pitch, m_TEXA);
+ 
+ 		// need to offset if we're a region texture
+@@ -5392,6 +5520,7 @@
+ 		if (r.rempty())
+ 			continue;
+ 
++		atlas_shadow::beforeAccess(g_gs_renderer->m_mem, off, r);
+ 		const GSVector4i t_r(r - t_offset);
+ 		if (mapped)
+ 		{
+@@ -6006,6 +6135,7 @@
  
  std::shared_ptr<GSTextureCache::Palette> GSTextureCache::PaletteMap::LookupPalette(const u32* clut, u16 pal, bool need_gs_texture)
  {
@@ -2029,3 +2391,673 @@ diff --git a/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/pcsx2/GS/Ren
  	ASSERT(pal == 16 || pal == 256);
  
  	// Choose which hash map search into:
+@@ -6282,6 +6412,7 @@
+ 		const GSLocalMemory::readTexture rtx = palette ? psm.rtxP : psm.rtx;
+ 
+ 		// Use temp buffer for expanding, since we may not need to update.
++		atlas_shadow::beforeAccess(g_gs_renderer->m_mem, off, block_rect);
+ 		rtx(mem, off, block_rect, temp, pitch, TEXA);
+ 
+ 		// Hash the expanded texture.
+@@ -6308,6 +6439,7 @@
+ 		{
+ 			for (int x = 0; bn.blkX() < right; bn.nextBlockX(), x += xAdd)
+ 			{
++				atlas_shadow::beforeBlock(g_gs_renderer->m_mem, bn.value());
+ 				BlockHashAccumulate(hash_st, mem.BlockPtr(bn.value()));
+ 			}
+ 		}
+@@ -6349,6 +6481,7 @@
+ 	GSTexture::GSMap map;
+ 	if (rect.eq(block_rect) && !alpha_minmax && tex->Map(map, &unoffset_rect, level))
+ 	{
++		atlas_shadow::beforeAccess(g_gs_renderer->m_mem, off, block_rect);
+ 		rtx(mem, off, block_rect, map.bits, map.pitch, TEXA);
+ 		tex->Unmap();
+ 	}
+@@ -6357,6 +6490,7 @@
+ 		pitch = VectorAlign(pitch);
+ 
+ 		u8* buff = s_unswizzle_buffer;
++		atlas_shadow::beforeAccess(g_gs_renderer->m_mem, off, block_rect);
+ 		rtx(mem, off, block_rect, buff, pitch, TEXA);
+ 
+ 		const u8* ptr = buff + (pitch * static_cast<u32>(rect.top - block_rect.top)) +
+diff --git a/pcsx2/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/pcsx2/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+--- a/pcsx2/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
++++ b/pcsx2/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+@@ -14,6 +14,7 @@
+  */
+ 
+ #include "PrecompiledHeader.h"
++#include "atlas_blocks.h"
+ #include "GS/Renderers/HW/GSRendererHW.h"
+ #include "GS/Renderers/HW/GSTextureReplacements.h"
+ #include "GS/GSGL.h"
+@@ -52,11 +53,13 @@
+ 
+ GSRendererHW::~GSRendererHW()
+ {
++	atlas_shadow::shutdown(&m_mem);
+ 	g_texture_cache.reset();
+ }
+ 
+ void GSRendererHW::Destroy()
+ {
++	atlas_shadow::shutdown(&m_mem);
+ 	g_texture_cache->RemoveAll();
+ 	GSRenderer::Destroy();
+ }
+@@ -1303,6 +1306,7 @@
+ 
+ void GSRendererHW::SwSpriteRender()
+ {
++	atlas_shadow::materializeAll(m_mem);
+ 	// Supported drawing attributes
+ 	ASSERT(PRIM->PRIM == GS_TRIANGLESTRIP || PRIM->PRIM == GS_SPRITE);
+ 	ASSERT(!PRIM->FGE); // No FOG
+@@ -1835,7 +1839,7 @@
+ 	const bool draw_sprite_tex = PRIM->TME && (m_vt.m_primclass == GS_SPRITE_CLASS);
+ 
+ 	// We trigger the sw prim render here super early, to avoid creating superfluous render targets.
+-	if (CanUseSwPrimRender(no_rt, no_ds, draw_sprite_tex) && SwPrimRender(*this, true, true))
++	if (CanUseSwPrimRender(no_rt, no_ds, draw_sprite_tex) && (atlas_shadow::materializeAll(m_mem), SwPrimRender(*this, true, true)))
+ 	{
+ 		GL_CACHE("Possible texture decompression, drawn with SwPrimRender() (BP %x BW %u TBP0 %x TBW %u)",
+ 			m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBMSK, m_cached_ctx.TEX0.TBP0, m_cached_ctx.TEX0.TBW);
+@@ -1890,7 +1894,7 @@
+ 		m_mem.m_clut.ClearDrawInvalidity();
+ 		if (result == CLUTDrawTestResult::CLUTDrawOnCPU && GSConfig.UserHacks_CPUCLUTRender > 0)
+ 		{
+-			if (SwPrimRender(*this, true, true))
++			if ((atlas_shadow::materializeAll(m_mem), SwPrimRender(*this, true, true)))
+ 			{
+ 				GL_CACHE("Possible clut draw, drawn with SwPrimRender()");
+ 				return;
+@@ -5899,6 +5903,7 @@
+ 
+ void GSRendererHW::ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, u32 vert_color)
+ {
++	atlas_shadow::beforeClear(m_mem, off, r, m_cached_ctx.FRAME.FBMSK, m_cached_ctx.FRAME.FBW, vert_color);
+ 	GL_INS("ClearGSLocalMemory(): %08X %d,%d => %d,%d @ BP %x BW %u %s", vert_color, r.x, r.y, r.z, r.w, off.bp(),
+ 		off.bw(), psm_str(off.psm()));
+ 
+diff --git a/atlas_blocks.h b/atlas_blocks.h
+new file mode 100644
+--- /dev/null
++++ b/atlas_blocks.h
+@@ -0,0 +1,574 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Preserve the graphics memory and palette order of scaled 32-bit readbacks.
++// The graphics worker owns these snapshots and drains them on a conflicting access.
++#pragma once
++#include "GS/GSLocalMemory.h"
++#include "GS/Renderers/Common/GSDevice.h"
++#include <cstdio>
++
++namespace atlas_shadow
++{
++enum Barrier : unsigned { Field, Read, Transfer, Clut, Clear, Switch, Direct, Limit, Other };
++// Only queue the full CT32 path. Preserve the exact order of VRAM writes.
++constexpr unsigned normalRows = 5120, wideRows = 8192, slots = 64, rowBytes = 512 * 4;
++struct Slice
++{
++    unsigned y = 0;
++};
++struct View
++{
++    std::unique_ptr<GSDownloadTexture> texture;
++    unsigned paletteAfter = 0;
++    unsigned rows = normalRows;
++    unsigned sent = 0, heldWords = 0;
++    u64 omitted = 0;
++    std::unique_ptr<GSTexture> pending[slots];
++    GSVector4i rects[slots];
++    Slice slices[slots];
++    const void* target = nullptr;
++    GSTexture* source = nullptr;
++    GSLocalMemory* memory = nullptr;
++    unsigned n = 0, frame = 0, height = 0;
++    bool collecting = false, inLookup = false, failed = false;
++    bool covered = false, marked = false, writing = false;
++};
++inline View view{};
++inline unsigned slotLimit() noexcept { return view.rows == wideRows ? slots : 32u; }
++
++inline void resetQueue()
++{
++    view.n = view.height = view.paletteAfter = 0;
++    view.sent = view.heldWords = 0;
++    view.omitted = 0;
++    view.covered = view.marked = view.writing = false;
++    view.target = nullptr;
++    view.source = nullptr;
++    view.memory = nullptr;
++}
++
++inline void abortTail() noexcept;
++inline void fail() noexcept
++{
++    abortTail();
++    view.failed = true;
++    for (auto& pending : view.pending)
++    {
++        if (pending && g_gs_device)
++            g_gs_device->Recycle(pending.release());
++        else
++            pending.reset();
++    }
++    resetQueue();
++    view.texture.reset();
++    std::fprintf(stderr, "[gs-rows-failure] frame=%u\n", view.frame);
++}
++
++inline bool covers(const GSVector4i& r)
++{
++    return !r.x && !r.y && r.z >= 16 && r.w >= 16;
++}
++
++// Row offsets distinguish overlapping rectangles, including earlier palette versions.
++void commitClut(GSLocalMemory& mem) noexcept;
++void deferClut(GSClut& c, const GIFRegTEX0& t, const GIFRegTEXCLUT& layout) noexcept;
++void writeRect(GSLocalMemory& mem, u8* pixels, u32 pitch, const GSOffset& off, const GSVector4i& r);
++
++// Every queued rectangle is wholly inside [0,512)^2 in the same full-mask CT32 view.
++// The last future [0,512)x[0,h) with greatest h covers all earlier writes up to h.
++// The palette observes an intermediate state, so never remove a write across its load.
++inline u64 fullyReplaced() noexcept
++{
++    static_assert(slots <= 64);
++    u64 omitted = 0;
++    int bottom = 0;
++    for (unsigned end = view.n; end; --end)
++    {
++        if (view.marked && end == view.paletteAfter)
++            bottom = 0;
++        const auto& r = view.rects[end - 1];
++        bool next = false;
++        if (end < view.n && (!view.marked || end != view.paletteAfter))
++        {
++            const auto& s = view.rects[end];
++            next = s.x <= r.x && s.y <= r.y && s.z >= r.z && s.w >= r.w;
++        }
++        if (r.w <= bottom || next)
++            omitted |= u64(1) << (end - 1);
++        if (!r.x && !r.y && r.z == 512 && r.w > bottom)
++            bottom = r.w;
++    }
++    return omitted;
++}
++
++// A deferred palette refers to the historical downscaled image. The source
++// render target may already have changed by the time the palette is read.
++struct FieldTail
++{
++    bool waiting = false;
++    unsigned index = slots;
++    GSLocalMemory* owner = nullptr;
++    std::unique_ptr<GSTexture> palette;
++};
++inline FieldTail tail{};
++
++inline void releaseTailPalette() noexcept
++{
++    tail.owner = nullptr;
++    if (tail.palette && g_gs_device)
++        g_gs_device->Recycle(tail.palette.release());
++    else
++        tail.palette.reset();
++}
++
++// A single full-window writer suffices even if older writes produced
++// other texels that are still live. Only a complete 512-square CT32 clear
++// at BP 0, BW 8 may discard them. Any earlier reader goes through drain.
++inline unsigned lastPaletteWriter() noexcept
++{
++    for (unsigned end = view.paletteAfter; end; --end)
++    {
++        const unsigned i = end - 1;
++        const auto& r = view.rects[i];
++        if (r.x >= 16 || r.y >= 16)
++            continue;
++        // A partial overwrite or an image which has already left pending[]
++        // forbids using any older writer, even a full-size one.
++        return covers(r) && i >= view.sent && view.pending[i] ? i : slots;
++    }
++    return slots;
++}
++
++inline bool keepUntilFirstContact(GSLocalMemory& mem)
++{
++    if (tail.waiting || tail.palette || tail.owner ||
++        !view.collecting || view.failed || view.inLookup || view.writing ||
++        !view.texture || view.memory != &mem || !view.covered || !view.marked ||
++        !view.n || view.n > slots || view.paletteAfter != view.n || view.sent >= view.n)
++        return false;
++    const unsigned i = lastPaletteWriter();
++    if (i == slots)
++        return false;
++    if (view.omitted & ~fullyReplaced())
++        return false;
++    unsigned held = 0;
++    for (unsigned j = 0; j < view.n; ++j)
++    {
++        if (bool(view.pending[j]) != (j >= view.sent))
++            return false;
++        if (j >= view.sent)
++            held += view.rects[j].width() * view.rects[j].height();
++    }
++    if (held != view.heldWords)
++        return false;
++    tail.index = i;
++    view.source = nullptr;
++    view.target = nullptr;
++    tail.waiting = true;
++    return true;
++}
++
++inline bool retireOnClear(GSLocalMemory& mem, const GSOffset& off,
++                          const GSVector4i& r, u32 mask, u32 fbw, u32 color)
++{
++    if (!tail.waiting || view.failed || &mem != view.memory || view.writing ||
++        !view.marked || tail.palette || tail.owner || view.n > slots || view.paletteAfter != view.n ||
++        tail.index >= view.n || tail.index != lastPaletteWriter() ||
++        off.psm() != PSMCT32 || off.bp() != 0 || off.bw() != 8 || fbw != 8 ||
++        r.x || r.y || r.z != 512 || r.w != 512 || mask || color)
++        return false;
++    // The very next operation writes the whole 1 MiB. No old VRAM words
++    // survive. The independent palette source must survive until observed
++    // or replaced, even though its former backing store is about to vanish.
++    tail.owner = &mem;
++    tail.palette = std::move(view.pending[tail.index]);
++    tail.index = slots;
++    tail.waiting = false;
++    for (unsigned i = view.sent; i < view.n; ++i)
++    {
++        if (view.pending[i])
++            g_gs_device->Recycle(view.pending[i].release());
++    }
++    resetQueue();
++    return true;
++}
++void materializeTailPalette() noexcept;
++inline void replaceOrRead(GSLocalMemory& mem, const GIFRegTEX0& t)
++{
++    if (!tail.palette)
++        return;
++    if (tail.owner == &mem && t.PSM == PSMT8 && t.CPSM == PSMCT32 &&
++        !t.CSM && !t.CSA && t.CBP <= 16384 - 4)
++    {
++        releaseTailPalette();
++    }
++    else
++        materializeTailPalette();
++}
++
++inline void abortTail() noexcept
++{
++    tail.waiting = false;
++    tail.index = slots;
++    releaseTailPalette();
++}
++void packTail(u32* words, u8* pixels, u32 pitch) noexcept;
++
++inline void submitThrough(unsigned end, u64 replaced)
++{
++    while (view.sent < end)
++    {
++        const unsigned i = view.sent++;
++        auto& pending = view.pending[i];
++        const auto& r = view.rects[i];
++        const unsigned words = r.width() * r.height();
++        if (!pending || words > view.heldWords)
++            return fail();
++        if (replaced & (u64(1) << i))
++            view.omitted |= u64(1) << i;
++        else
++        {
++            const unsigned start = view.slices[i].y;
++            const GSVector4i drc(0, start, r.width(), start + r.height());
++            const GSVector4i src(0, 0, r.width(), r.height());
++            view.texture->CopyFromTexture(drc, pending.get(), src, 0, false);
++        }
++        view.heldWords -= words;
++        g_gs_device->Recycle(pending.release());
++    }
++}
++
++inline void trimHeld()
++{
++    // At most 16 held targets totaling at most 5 MiB of payload between draws.
++    // The D3D11 driver and the independent texture pool have their own allocations.
++    // The incoming image can add one further 512x512 copy to the peak.
++    constexpr unsigned wordLimit = (5u * 1024u * 1024u) / sizeof(u32);
++    if (view.n - view.sent <= 16 && view.heldWords <= wordLimit)
++        return;
++
++    // A later marker can only move forward or expire. Every early omission
++    // must still belong to the independently computed final mask at drain.
++    const u64 replaced = fullyReplaced();
++    do
++    {
++        submitThrough(view.sent + 1, replaced);
++    } while (!view.failed && (view.n - view.sent > 16 || view.heldWords > wordLimit));
++}
++
++inline void drain(GSLocalMemory& mem, Barrier) noexcept
++{
++    if (tail.waiting)
++    {
++        tail.waiting = false;
++        tail.index = slots;
++    }
++    if (!view.n || view.failed)
++        return;
++    if (&mem != view.memory || !view.texture || view.writing ||
++        (view.marked && (!view.paletteAfter || view.paletteAfter > view.n)))
++        return fail();
++    const u64 replaced = fullyReplaced();
++    if (view.sent > view.n || (view.omitted & ~replaced))
++        return fail();
++    submitThrough(view.n, replaced);
++    if (view.failed)
++        return;
++    if (view.heldWords || view.sent != view.n || (view.omitted & ~replaced))
++        return fail();
++    auto& t = *view.texture;
++    t.Flush();
++    if (!t.Map(GSVector4i(0, 0, 512, view.height)))
++        return fail();
++    const u32 pitch = t.GetMapPitch();
++    if (!t.GetMapPointer() || pitch < rowBytes || pitch > 0xfffff || (pitch & 3))
++    {
++        t.Unmap();
++        return fail();
++    }
++    const auto off = mem.GetOffset(0, 8, PSMCT32);
++    u8* pixels = const_cast<u8*>(t.GetMapPointer());
++    for (unsigned i = 0; i < view.n; ++i)
++    {
++        const auto& r = view.rects[i];
++        const bool covered = (replaced & (u64(1) << i)) != 0;
++        if (!covered)
++            writeRect(mem, pixels + size_t(view.slices[i].y) * pitch, pitch, off, r);
++        // Earlier full writes have no reader. Preserve the final live load at its
++        // original position, even when subsequent copies change the same words.
++        if (view.marked && i + 1 == view.paletteAfter)
++            commitClut(mem);
++    }
++    t.Unmap();
++    resetQueue();
++}
++
++inline void paletteReader()
++{
++    if (tail.palette) materializeTailPalette();
++    if (!view.marked)
++        return;
++    drain(*view.memory, Clut);
++}
++
++inline void finishField(GSLocalMemory& mem)
++{
++    if (!keepUntilFirstContact(mem))
++    {
++        if (tail.palette) materializeTailPalette();
++        drain(mem, Field);
++    }
++    ++view.frame;
++}
++
++inline bool exactClut(const GIFRegTEX0& t)
++{
++    return t.PSM == PSMT8 && t.CPSM == PSMCT32 && !t.CSM && !t.CSA && !t.CBP;
++}
++
++struct Lookup
++{
++    const bool saved;
++    explicit Lookup(bool marked) : saved(view.inLookup) { view.inLookup = marked && !saved; }
++    ~Lookup() { view.inLookup = saved; }
++};
++
++inline bool prepare(GSLocalMemory& mem, const void* target, GSTexture* source, const GSVector4i& r, bool match)
++{
++    if (tail.waiting) drain(mem, Direct);
++    if (!view.collecting || view.failed)
++        return false;
++    if (!view.inLookup || !match || r.x < 0 || r.y < 0 || r.z > 512 || r.w > 512 ||
++        r.x >= r.z || r.y >= r.w)
++    {
++        drain(mem, Direct);
++        return false;
++    }
++    if (view.n && (target != view.target || source != view.source))
++        drain(mem, Switch);
++    if (view.n == slotLimit() || view.height + r.height() > view.rows)
++        drain(mem, Limit);
++    if (view.failed)
++        return false;
++    if (!view.texture)
++    {
++        view.texture = g_gs_device->CreateDownloadTexture(512, view.rows, GSTexture::Format::Color);
++        if (!view.texture && view.rows == wideRows)
++        {
++            std::fprintf(stderr, "[gs-readback] Using smaller staging buffer.\n");
++            view.rows = normalRows;
++            view.texture = g_gs_device->CreateDownloadTexture(512, view.rows, GSTexture::Format::Color);
++        }
++    }
++    if (!view.texture)
++    {
++        std::fprintf(stderr, "[gs-readback] Staging allocation failed, using direct reads.\n");
++        view.collecting = false;
++        return false;
++    }
++    view.target = target;
++    view.source = source;
++    view.memory = &mem;
++    return true;
++}
++
++inline void copy(GSTexture*& tmp, const GSVector4i& r, const GSVector4i& src)
++{
++    if (src.x || src.y || src.z != r.width() || src.w != r.height() ||
++        view.n >= slotLimit() || view.height + r.height() > view.rows)
++        return fail();
++    auto& s = view.slices[view.n];
++    s.y = view.height;
++    view.height += r.height();
++    if (!tmp || view.pending[view.n])
++        return fail();
++    view.pending[view.n].reset(tmp);
++    tmp = nullptr;
++    view.heldWords += r.width() * r.height();
++    view.covered |= covers(r);
++    view.rects[view.n++] = r;
++    trimHeld();
++}
++
++// PSMCT32 at bp=0, bw=8, [0,512)^2 spans pages 0..127. Each page
++// stores 32 blocks in the order defined by _blockTable32.
++inline bool touches(u32 block)
++{
++    if (block >= 4096)
++        return false;
++    const int x = int(((block >> 5) & 7) * 64 + (block & 1) * 8 + (block & 4) * 4 + (block & 16) * 2);
++    const int y = int((block >> 8) * 32 + (block & 2) * 4 + (block & 8) * 2);
++    for (unsigned i = 0; i < view.n; ++i)
++    {
++        const auto& r = view.rects[i];
++        if (x < r.z && x + 8 > r.x && y < r.w && y + 8 > r.y)
++            return true;
++    }
++    return false;
++}
++
++// Check address overlap in the GPU's physical 256-byte blocks. A rectangle in
++// another pixel format or another page layout may still refer to the same words.
++inline bool overlaps(const GSOffset& off, const GSVector4i& r)
++{
++    if (!view.n)
++        return false;
++    if (off.psm() == PSGPU24)
++        return true;
++    const auto& p = GSLocalMemory::m_psm[off.psm()];
++    const int bx = p.bs.x, by = p.bs.y;
++    if (r.x < 0 || r.y < 0 || r.z <= r.x || r.w <= r.y || r.z > 2048 || r.w > 2048 ||
++        bx <= 0 || by <= 0 || (bx & (bx - 1)) || (by & (by - 1)) ||
++        (1 << off.blockShiftX()) != bx || (1 << off.blockShiftY()) != by)
++        return true;
++    // At most 32 blocks per 64x32 page. The GS offset already expresses BW in
++    // 64-pixel units. This bound overestimates the extent for smaller texels.
++    const u32 end = off.bp() + 32u * (u32((r.w - 1) / 32) * off.bw() + u32((r.z + 63) / 64));
++    if (off.bp() >= 4096 && off.bp() < 16384 && end <= 16384)
++        return false;
++    for (int y = r.y & ~(by - 1); y < r.w; y += by)
++        for (int x = r.x & ~(bx - 1); x < r.z; x += bx)
++            if (touches(off.bn(x, y)))
++                return true;
++    return false;
++}
++inline void beforeAccess(GSLocalMemory& mem, const GSOffset& off, const GSVector4i& r)
++{
++    if (overlaps(off, r))
++        drain(mem, Read);
++}
++inline void beforeBlock(GSLocalMemory& mem, u32 block)
++{
++    if (view.n && (block >= 16384 || touches(block)))
++        drain(mem, Read);
++}
++inline void beforeTransfer(GSLocalMemory& mem, const GIFRegBITBLTBUF& b, const GIFRegTRXPOS& p,
++    const GIFRegTRXREG& size, bool read, int tx, int ty, int length)
++{
++    if (!view.n)
++        return;
++    const u32 psm = read ? b.SPSM : b.DPSM;
++    const int x = read ? p.SSAX : p.DSAX, y = read ? p.SSAY : p.DSAY;
++    // The cursor and total size may still describe a previous transfer.
++    // Four-bit transfers may round horizontally past the last pixel.
++    const auto bits = GSLocalMemory::m_psm[psm].trbpp;
++    if (x != tx || y != ty || length <= 0 ||
++        (bits != 4 && bits != 8 && bits != 16 && bits != 24 && bits != 32) ||
++        (u64(size.RRW) * size.RRH * bits + 7u) / 8u != u64(length) ||
++        (bits == 4 && (size.RRW & 1)) || GSConfig.DumpGSData)
++        return drain(mem, Transfer);
++    const auto off = mem.GetOffset(read ? b.SBP : b.DBP, read ? b.SBW : b.DBW, psm);
++    const GSVector4i r(x, y, x + int(size.RRW), y + int(size.RRH));
++    if (overlaps(off, r))
++        drain(mem, Transfer);
++}
++
++inline void beforeClut(GSLocalMemory& mem, const GIFRegTEX0& t, const GIFRegTEXCLUT& c)
++{
++    if (tail.waiting) drain(mem, Clut);
++    replaceOrRead(mem, t);
++    if (!view.n)
++        return;
++    if (exactClut(t) && view.covered)
++    {
++        view.writing = true;
++        return;
++    }
++    if (view.marked)
++    {
++        // This CPU write replaces the complete palette, not its historical wrap mirror.
++        // Old VRAM writes keep all their own slots, including the first four blocks.
++        if (t.PSM != PSMT8 || t.CPSM != PSMCT32 || t.CSM || t.CSA || t.CBP > 16384 - 4)
++            return drain(mem, Clut);
++        for (u32 b = t.CBP; b < t.CBP + 4u; ++b)
++            if (touches(b))
++                return drain(mem, Clut);
++        view.marked = false;
++        return;
++    }
++    if (!t.CSM)
++    {
++        // CSM1 indexed palettes occupy at most four consecutive 256-byte blocks.
++        if (t.CBP > 16384 - 4)
++            return drain(mem, Clut);
++        for (u32 b = t.CBP; b < t.CBP + 4u; ++b)
++            if (touches(b))
++                return drain(mem, Clut);
++        return;
++    }
++    // CSM2 can enter a different page. Conservatively check all 256
++    // columns, including for 16-entry palettes, exactly as GSClut addresses them.
++    const u32 fmt = t.CPSM == PSMCT24 ? PSMCT32 : t.CPSM;
++    const int x = c.COU << 4, y = c.COV;
++    if ((fmt != PSMCT32 && fmt != PSMCT16 && fmt != PSMCT16S) || x + 256 > 2048 || y >= 2048)
++        return drain(mem, Clut);
++    const auto off = mem.GetOffset(t.CBP, c.CBW, fmt);
++    const auto pa = off.paMulti(x, y);
++    const int shift = fmt == PSMCT32 ? 6 : 7;
++    for (int i = 0; i < 256; ++i)
++        if (touches((pa.value(i) >> shift) & 16383u))
++            return drain(mem, Clut);
++}
++inline void beforeClear(GSLocalMemory& mem, const GSOffset& off, const GSVector4i& r, u32 mask, u32 fbw, u32 color)
++{
++    if (tail.waiting)
++    {
++        if (!retireOnClear(mem, off, r, mask, fbw, color))
++            drain(mem, Clear);
++        return;
++    }
++    if (!view.n)
++        return;
++    // Only the aligned contiguous full-page branch of ClearGSLocalMemory.
++    if (!mask && off.psm() == PSMCT32 && off.bp() >= 4096 && off.bp() < 16384 &&
++        !(off.bp() & 31) && !r.x && !r.y && r.z > 0 && r.w > 0 &&
++        r.z <= 2048 && r.w <= 2048 && !(r.z & 63) && !(r.w & 31) &&
++        fbw && fbw <= 32 && off.bw() == fbw && u32(r.z) <= 64 * fbw &&
++        off.bp() + 32u * ((u32(r.w) / 32u - 1) * fbw + u32(r.z) / 64u) <= 16384)
++        return;
++    // ClearGSLocalMemory writes 8 x 16 complete Z32 pages at 0x2000, with
++    // no wrap or tail. All queued CT32 writes fit in blocks [0, 0x1000).
++    // Only the wait is unnecessary. Leave the actual clear and invalidations in place.
++    if (&mem == view.memory &&
++        !view.writing && !view.failed && off.psm() == PSMZ32 && off.bp() == 0x2000 &&
++        off.bw() == 8 && fbw == 8 && !r.x && !r.y && r.z == 512 && r.w == 512 &&
++        mask == 0xffffffffu && color == 0)
++        return;
++    drain(mem, Clear);
++}
++inline void materializeAll(GSLocalMemory& mem) {
++    if (tail.palette && tail.owner != &mem)
++        return fail();
++    if (tail.palette) materializeTailPalette();
++    drain(mem, Other);
++}
++inline void shutdown(GSLocalMemory* mem)
++{
++    if (mem)
++        materializeAll(*mem);
++    if (view.n || tail.palette || tail.waiting)
++        fail();
++    view.texture.reset();
++}
++inline void removeAll(GSLocalMemory* mem) { shutdown(mem); }
++inline void beforePageMove(GSLocalMemory& mem, const GIFRegBITBLTBUF& b, const GIFRegTRXPOS& p,
++                           const GIFRegTRXREG& size, unsigned direction)
++{
++    if (tail.waiting || tail.palette || tail.owner ||
++        view.failed || !view.collecting || view.inLookup || view.writing || view.marked ||
++        &mem != view.memory ||
++        !view.texture || !view.covered || view.n != 6 || view.sent || view.omitted ||
++        direction != 2 || b.SPSM != PSMCT32 || b.DPSM != PSMCT32 || b.SBW != 1 || b.DBW != 1 ||
++        p.SSAX || p.SSAY || p.DSAX || p.DSAY || p.DIRX || p.DIRY || size.RRW != 64 || size.RRH != 32 ||
++        b.SBP < 16256 || b.SBP > 16320 || (b.SBP & 31) || b.DBP + 64u != b.SBP)
++        return materializeAll(mem);
++
++    // One 64x32 CT32 page is exactly 32 blocks. Both pages are aligned,
++    // start beyond the low 4096 blocks, and end below the 16384-block wrap.
++    // The third destination is the first source. Keep every move and both
++    // invalidations in place. A cache readback may still force a drain.
++    const GSVector4i page(0,0,64,32);
++    if (overlaps(mem.GetOffset(b.SBP, 1, PSMCT32), page) ||
++        overlaps(mem.GetOffset(b.DBP, 1, PSMCT32), page))
++        return materializeAll(mem);
++}
++}

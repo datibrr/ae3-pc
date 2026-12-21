@@ -3,8 +3,8 @@
   "component": "PAL PS2Recomp command-line compiler",
   "artifact": {
     "path": "prebuilt/recompiler/ps2_recomp.exe",
-    "bytes": 1478144,
-    "sha256": "c69e7bc28f7570de8bc8466cf21d1d73085ae4e0411060ee34d896be072dec71"
+    "bytes": 1486336,
+    "sha256": "ff7feac66e6fff47e07defd3c89320c23b516c2ac108605e9dec146878aed173"
   },
   "build": {
     "complete": true,
@@ -17,10 +17,10 @@
     "upstream_repository": "https://github.com/ran-j/PS2Recomp",
     "upstream_commit": "2c5fbb9389e11dd95693385969490c9e8e6f57b4",
     "upstream_tree_sha256": "3842b03eb25646f650b2162688925fcfd189d2f632b63ebca9049fe6285c3b8e",
-    "admitted_tree_sha256": "4cceb0843bdd6cd94ef50441f7debc1774f1efcfe35e3b2a044fef38a68e3241",
+    "admitted_tree_sha256": "699e22b6483536c4b9f51f9cc365cdaeb3b13955009400990a8ab22d5d619379",
     "manifest": {
       "path": "tools/recomp_feasibility_codex/pal_recompiler/manifest.json",
-      "sha256": "3e8620cb8728cfce0f31bf31a1b9444c50493ece95530311ad3641ee97757e14"
+      "sha256": "c287461d4fda398139932af1d86720fb287c21b0b41e8ac5d91939d311c54225"
     },
     "file_count": 296,
     "file_sha256": {
@@ -139,7 +139,7 @@
       "ps2xRecomp/src/lib/cop0_translator.cpp": "47d4365c1a6cf442141df8878b5efb931fb8e5765da140f806f1e200f0c6fe18",
       "ps2xRecomp/src/lib/elf_parser.cpp": "a5c58ad247e091ec6545b9b9da8b58e1145cf432dd4de74dfc3d4832b6ac2a4c",
       "ps2xRecomp/src/lib/fpu_translator.cpp": "e6c9a1d99e32bab8c82a5d49199e644e83d3a92e1360b1ced762d861eb7c83ee",
-      "ps2xRecomp/src/lib/function_emitter.cpp": "b5e34a32cf1f5936d35fae70787aecf1dce777d045dc8610b0f151230e53caf3",
+      "ps2xRecomp/src/lib/function_emitter.cpp": "99d1d33938fab2a287e4f6cc476aaeb44a9431eaaeac4ee71c8f71d761d74ff1",
       "ps2xRecomp/src/lib/function_table_emitter.cpp": "f6b1dc7129e37ec110081da6483049739722dd04fec989f3f3f1767480255938",
       "ps2xRecomp/src/lib/gif_dma_kick_analyzer.cpp": "86b1ad4314989166e182faa02a5d8f83b2e43aea58a358a8baa214ded7da381a",
       "ps2xRecomp/src/lib/instruction_translator.cpp": "124a0b03c6ea559b1e17cb7a54422daa3b74364d61b8aee715d702b3b7378e3f",
@@ -320,7 +320,16 @@
       "ps2xTest/src/test_function_table.cpp": "ba1f0010d1e718284dc805b7aac02fe4332f9dba4befa5702af319476cf2d7b4",
       "vita/build.sh": "51c35e3f60c283757293f80eb37ca3d6deae65c83267d6d837b7ff999ae66164",
       "vita/setup.sh": "1b6fe4e6bf7d074833a595556f74a7204f2fe59ba267bb1216e24f0a3b16964f"
-    }
+    },
+    "windows_omitted_paths": [
+      "ps2xRuntime/vita/module/libGL.suprx",
+      "ps2xRuntime/vita/module/libGLESv2.suprx",
+      "ps2xRuntime/vita/module/libIMGEGL.suprx",
+      "ps2xRuntime/vita/module/libgpu_es4_ext.suprx",
+      "ps2xRuntime/vita/module/libpvrPSP2_WSEGL.suprx"
+    ],
+    "windows_source_files": 291,
+    "windows_tree_sha256": "e2450d42dfe880b5b9dcf04d57a7e93d8ffd46ca2449955d8fae5da5a52b0907"
   },
   "toolchain": {
     "host": "Windows x64",
@@ -445,10 +454,9 @@
     }
   },
   "evidence": {
-    "original_build_record_sha256": "bae07cdda8fa08673081ba1d64ec843b36291dec32d5244536741e9a456960a1",
-    "original_source_admission_record_sha256": "b843571e6f04dec04ce44b1532eda7fc797c51e454bf0f4d656433f8bd4bed82",
-    "prior_synthetic_check_record_sha256": "d8ae5e0aedd29b19a14f7ef21505a50c0679897467ec9cfe8dc42d65fd11fd61",
-    "prior_synthetic_cases_passed": 13,
-    "reference_release_candidate_sha256": "6b3e38da917d40359fa46cf869c8f2a2c5f1549d4eb3d7a3025f577377c82484"
+    "original_build_record_sha256": "f87aa21c734c11c1a4ae998c58771fa7aa2a4c28f0ab097783065224107f9eaa",
+    "original_source_admission_record_sha256": "71f9d89f9575cfa2ff537854f5c00a89f06a46965f2f9b4852b5b74bd668a409",
+    "synthetic_check_record_sha256": "76ffa75d8584acdaf630621c83cba9f87e797c13fcf15706f85037fb3aa85049",
+    "synthetic_cases_passed": 13
   }
 }

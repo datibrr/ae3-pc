@@ -8,12 +8,12 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/datibrr/ae3-pc/releases/tag/v0.2.3"><img src="https://img.shields.io/badge/Windows-v0.2.3-0969da" alt="Windows v0.2.3"></a>
+  <a href="https://github.com/datibrr/ae3-pc/releases/tag/v0.2.4"><img src="https://img.shields.io/badge/Windows-v0.2.4-0969da" alt="Windows v0.2.4"></a>
 </p>
 
 An unofficial native Windows port of *Ape Escape 3*. Play the single-player campaign with a keyboard or controller using **your own European PS2 disc image (SCES-53642)**.
 
-**[Download the Windows beta](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.3)** · **[Open in RecompLauncher](https://recomplauncher.com/game/ae3-pc)**
+**[Download the Windows beta](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.4)** · **[Open in RecompLauncher](https://recomplauncher.com/game/ae3-pc)**
 
 [Setup](#play-the-windows-beta) · [Saves and updates](#saves-and-updates) · [Known issues](#known-issues) · [Planned features](#planned-features) · [Source code](SOURCE.md)
 
@@ -38,17 +38,18 @@ Testing continues for Time Attack, Survival and the three minigames.
 - **Remap controls** for keyboard and controller, invert individual stick axes and choose which controller to use.
 - Play in **British English, French, German, Italian or Spanish** using the European disc.
 - Use the **English or German launcher** to check for updates, change settings or skip straight to the game after setup.
+- **RecompLauncher settings** let you adjust internal resolution, target frame rate, VSync, performance stats and background controller input.
 - **Easy Setup** lets you select your European PS2 ISO in RecompLauncher. **Verified Copies** checks whether it matches the known European disc image.
 - **Automatic save transfer** keeps all your save slots when you [update in place](#saves-and-updates) through RecompLauncher.
 
 ## Play the Windows beta
 
-1. Download **ApeEscape3PC-v0.2.3-Windows-x64.zip** from the [release assets](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.3). GitHub’s automatic source archives lack the setup tools.
+1. Download **ApeEscape3PC-v0.2.4-Windows-x64.zip** from the [release assets](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.4). GitHub’s automatic source archives lack the setup tools.
 2. Extract the ZIP to an empty, writable folder such as `C:\Games\AE3`. Keep the full path within 80 Windows path characters. Unicode folder names are supported.
 3. Open **AE3.cmd**, select your PAL ISO and follow the prompts. The first build can take tens of minutes. Use **AE3.cmd** again for future launches.
 4. Open **Display** to choose your target frame rate, then select **Play**.
 
-In [RecompLauncher](https://recomplauncher.com/game/ae3-pc), choose **Play** and select your European PS2 ISO in Easy Setup. See the [release notes](RELEASE_NOTES.md) for Visual Studio setup and achievement availability.
+In [RecompLauncher](https://recomplauncher.com/game/ae3-pc), choose **Play** and select your European PS2 ISO in Easy Setup. Check [What you need](#what-you-need) for the Visual Studio components. Before updating, read the [release notes](RELEASE_NOTES.md) and back up your memory card.
 
 **Esc** opens PC settings · **F10** shows FPS and game speed · **F11** toggles borderless fullscreen
 
@@ -95,13 +96,23 @@ Git applies source patches during setup. You don’t need a GitHub account.
 
 The launcher can check for updates, including betas, and open the GitHub release page for a manual download.
 
-**Updating from the first beta in RecompLauncher?** Keep your European ISO handy. Setup needs it to rebuild the game. It automatically copies your memory card and keeps the previous installation as a backup.
+**Updating from v0.2.3 or earlier in RecompLauncher?** Keep your European ISO handy. Setup rebuilds the game in full, including when you upgrade from v0.2.2-beta.1. Future compatible updates in the same folder can reuse verified parts of this build. It automatically copies your memory card and keeps the previous installation as a backup.
 
 For a manual ZIP update:
 
 1. Install the update in a fresh folder and finish setup.
 2. Back up any existing card in the new folder, then transfer only `slot0.ps2`.
 3. Load your save and check your progress before removing the old installation.
+
+### Recovering a save after a crash
+
+If the launcher reports a crash, keep the session folder and your existing card. Close the game and open PowerShell in the extracted Windows ZIP folder. Replace `session-NAME` with the session folder shown by the launcher.
+
+```powershell
+.\python\python.exe -B .\tools\recover_preview_save.py --root .\local\game --session .\local\game\session-NAME
+```
+
+This checks the slots without changing your profile. If the check finds a complete save and a matching card receipt, run the same command with `--apply` to restore it. The tool backs up the previous card first. If the receipt is missing, keep the previous card.
 
 ## Planned features
 

@@ -1,5 +1,6 @@
 {
   "schema": 1,
+  "archive_sha256": "304090626ccf30bbe80f24ef612316582a1c430a9605777949adc8e25fa54294",
   "patches": [
     {
       "name": "native2-seven-files.patch",
@@ -44,12 +45,12 @@
     },
     {
       "name": "active-subsystem.patch",
-      "sha256": "28fa1f6864572ca91a38526dc0bc8e271f15b841f0f4c29627264d1b2ca613cd",
+      "sha256": "ce8762e66452e24fe13bce67b111b88d1599161df49608e3fe1c8671204202aa",
       "files": {
         "ps2xIOP/src/iop_subsystem.cpp": {
           "before": "d5a8019068ab03814c149838c74731b6c544e643f0f9d9c1597d69b46549ea4c",
-          "after": "417f7b7bffc3b01766e94d50ff1e253850e0f39b366565ab7ab45f890e5d5e46",
-          "crlf_after": true
+          "after": "25518949d0e6e12878f2ec5272eeb69b3040154ded98a15713238c006a07fe2f",
+          "crlf_after": false
         }
       }
     },
@@ -106,6 +107,33 @@
           "crlf_after": true
         }
       }
+    },
+    {
+      "name": "ram-load-order.patch",
+      "sha256": "35a874744729c279caa2332c14f316eb259e32411f9fa9dc35ff9d9d974c61c2",
+      "files": {
+        "ps2xIOP/src/emulator/core/iop_memory.cpp": {
+          "before": "e12f5a675b954d710db65e2961657bc045dd417ec86893c82bbe7cea0c3ae5af",
+          "after": "a5e60edf05bed5418949d33e121c016930e38e22dbd26851b373f9e44b94854f",
+          "crlf_after": true
+        }
+      }
+    },
+    {
+      "name": "registered-rpc-lookup.patch",
+      "sha256": "4e1beb8a79e4b411de847096d6f8154bfe2e58576e298a58f0e971057372150b",
+      "files": {
+        "ps2xIOP/src/emulator/core/iop_kernel.cpp": {
+          "before": "1d910f3ce8b3c3cb94d94ddb998e116a966cc4a592352522f95dcd117fdaf3ee",
+          "after": "85d90664e63563978a54e3b993e11d2966027bb4521c06539697def9bde204db",
+          "crlf_after": false
+        },
+        "ps2xIOP/src/emulator/core/iop_kernel.h": {
+          "before": "c5841d4c6908c3d499a7b207624c314ec6b26d3b8e51b9e202bac0ec8458cffb",
+          "after": "7ef59a2c7b7ea4384f9ca1c4f4d979d45f41edd4849654472d2125ace0b29d14",
+          "crlf_after": false
+        }
+      }
     }
   ],
   "source_files": {
@@ -114,7 +142,7 @@
     "ps2xIOP/include/ps2x/iop/iop_subsystem.h": "fd83025d3a7a0ff982358486c26e2f813e4ae2732a30b4e5a28eda8deb141632",
     "ps2xIOP/include/ps2x/iop/iop_types.h": "9e56b9ea124660aab3a43e05c779c8cc40d2f6a03ca12480b32741c820ab0ab6",
     "ps2xIOP/include/ps2x/iop/ps2_path.h": "e22aee8d89eea41bc5e279d461c8de4707bfb06b459be75cc6cdfca8f11bf15f",
-    "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+    "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
     "ps2xIOP/include/ps2x/research_observation.h": "201faf11eb2eb41b138049be367f880833fb39eb61697189d7ad69694dcfdfed",
     "ps2xIOP/src/emulator/core/iop_cpu.cpp": "c9292aaca3a5eb66596f4d5416599b76c3bbefecaa06e6f7b61d8a5b81e3a31c",
     "ps2xIOP/src/emulator/core/iop_cpu.h": "4b1b6a1dc99c4a0254367357069721c462948d5f0dcb347cd5501dec1866bac9",
@@ -752,7 +780,7 @@
       "header_pins": {
         "ps2xIOP/include/ps2x/iop/iop_host.h": "ec1870f36deedf82a5e8039f920a90b280480c4375912bc0b8b29e92e70e7272",
         "ps2xIOP/include/ps2x/iop/iop_types.h": "9e56b9ea124660aab3a43e05c779c8cc40d2f6a03ca12480b32741c820ab0ab6",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "ebe97397cb329ef9bb4106ab2cf591c4cca56475cdba1fb6401ac5fa0669110e",
         "ps2xIOP/src/iop_service.h": "18e6f4d3c8d5dd132dbcd698e8bca03dab1bfe016268cdb4b5b71e823d0ff2af",
         "ps2xIOP/src/rpc_reply.h": "653e21136d7ead30f4fd9157d1f4bf268744bc9b0b6fc50da14af1f53aa56966"
@@ -799,7 +827,7 @@
       "header_pins": {
         "ps2xIOP/include/ps2x/iop/iop_host.h": "ec1870f36deedf82a5e8039f920a90b280480c4375912bc0b8b29e92e70e7272",
         "ps2xIOP/include/ps2x/iop/iop_types.h": "9e56b9ea124660aab3a43e05c779c8cc40d2f6a03ca12480b32741c820ab0ab6",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/iop_service.h": "18e6f4d3c8d5dd132dbcd698e8bca03dab1bfe016268cdb4b5b71e823d0ff2af",
         "ps2xIOP/src/module_factories.h": "4ff2fe27889f157d10cc9c9edb3db6cd197cefdb718f505b924d257505d3c22f"
       },
@@ -845,7 +873,7 @@
       "header_pins": {
         "ps2xIOP/include/ps2x/iop/iop_host.h": "ec1870f36deedf82a5e8039f920a90b280480c4375912bc0b8b29e92e70e7272",
         "ps2xIOP/include/ps2x/iop/iop_types.h": "9e56b9ea124660aab3a43e05c779c8cc40d2f6a03ca12480b32741c820ab0ab6",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/iop_service.h": "18e6f4d3c8d5dd132dbcd698e8bca03dab1bfe016268cdb4b5b71e823d0ff2af",
         "ps2xIOP/src/module_factories.h": "4ff2fe27889f157d10cc9c9edb3db6cd197cefdb718f505b924d257505d3c22f",
         "ps2xIOP/src/rpc_reply.h": "653e21136d7ead30f4fd9157d1f4bf268744bc9b0b6fc50da14af1f53aa56966"
@@ -894,8 +922,8 @@
         "ps2xIOP/src/emulator/core/iop_cpu.h": "4b1b6a1dc99c4a0254367357069721c462948d5f0dcb347cd5501dec1866bac9",
         "ps2xIOP/src/emulator/iop_emulator_const.h": "1e76ad50b353406eb66a21a05116195a9913b0570020ef49851a00edd3adad78",
         "ps2xIOP/include/ps2x/guest_timing.h": "084343c3d89611ad8529cb00fb18212168e5b1f02ea23fc388c7dcb6e13843b4",
-        "ps2xIOP/src/emulator/core/iop_kernel.h": "c5841d4c6908c3d499a7b207624c314ec6b26d3b8e51b9e202bac0ec8458cffb",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484"
+        "ps2xIOP/src/emulator/core/iop_kernel.h": "7ef59a2c7b7ea4384f9ca1c4f4d979d45f41edd4849654472d2125ace0b29d14",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d"
       },
       "arguments": [
         "/nologo",
@@ -938,7 +966,7 @@
         "ps2xIOP/src/emulator/core/iop_cpu.h": "4b1b6a1dc99c4a0254367357069721c462948d5f0dcb347cd5501dec1866bac9",
         "ps2xIOP/src/emulator/services/iop_rpc.h": "00636d1f30f54e949eb1eadf29ae06d2c542a4fb6d0190ad6fc83ed25912b0ad",
         "ps2xIOP/include/ps2x/iop/iop_types.h": "9e56b9ea124660aab3a43e05c779c8cc40d2f6a03ca12480b32741c820ab0ab6",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/services/iop_reboot.h": "0426ad7643e949abfc6067e3b505b548774ccf3db9862868d10a9202763e4887",
         "ps2xIOP/include/ps2x/guest_timing.h": "084343c3d89611ad8529cb00fb18212168e5b1f02ea23fc388c7dcb6e13843b4",
         "ps2xIOP/include/ps2x/research_observation.h": "201faf11eb2eb41b138049be367f880833fb39eb61697189d7ad69694dcfdfed"
@@ -983,7 +1011,7 @@
       "header_pins": {
         "ps2xIOP/include/ps2x/iop/iop_host.h": "ec1870f36deedf82a5e8039f920a90b280480c4375912bc0b8b29e92e70e7272",
         "ps2xIOP/include/ps2x/iop/iop_types.h": "9e56b9ea124660aab3a43e05c779c8cc40d2f6a03ca12480b32741c820ab0ab6",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/core/iop_cpu.h": "4b1b6a1dc99c4a0254367357069721c462948d5f0dcb347cd5501dec1866bac9",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "ebe97397cb329ef9bb4106ab2cf591c4cca56475cdba1fb6401ac5fa0669110e",
@@ -1029,7 +1057,7 @@
       "source": "ps2xIOP/src/emulator/imports/iop_sysclib.cpp",
       "source_sha256": "0c8c1679194cc0f3ef74cbdd7e65d64adf94dffd0294c7a3d0ffb974b612d3fb",
       "header_pins": {
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/core/iop_cpu.h": "4b1b6a1dc99c4a0254367357069721c462948d5f0dcb347cd5501dec1866bac9",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "ebe97397cb329ef9bb4106ab2cf591c4cca56475cdba1fb6401ac5fa0669110e",
@@ -1077,7 +1105,7 @@
       "header_pins": {
         "ps2xIOP/include/ps2x/iop/iop_host.h": "ec1870f36deedf82a5e8039f920a90b280480c4375912bc0b8b29e92e70e7272",
         "ps2xIOP/include/ps2x/iop/iop_types.h": "9e56b9ea124660aab3a43e05c779c8cc40d2f6a03ca12480b32741c820ab0ab6",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/core/iop_cpu.h": "4b1b6a1dc99c4a0254367357069721c462948d5f0dcb347cd5501dec1866bac9",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "ebe97397cb329ef9bb4106ab2cf591c4cca56475cdba1fb6401ac5fa0669110e",
@@ -1129,7 +1157,7 @@
         "ps2xIOP/src/emulator/imports/iop_imports.h": "f11d5f178974a3a7ba5230d60500ceeaa48b43b022020cbb9e577e1e6a1a42d7",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "ebe97397cb329ef9bb4106ab2cf591c4cca56475cdba1fb6401ac5fa0669110e",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/services/iop_rpc.h": "00636d1f30f54e949eb1eadf29ae06d2c542a4fb6d0190ad6fc83ed25912b0ad",
         "ps2xIOP/include/ps2x/iop/iop_types.h": "9e56b9ea124660aab3a43e05c779c8cc40d2f6a03ca12480b32741c820ab0ab6"
       },
@@ -1175,7 +1203,7 @@
         "ps2xIOP/src/emulator/core/iop_cpu.h": "4b1b6a1dc99c4a0254367357069721c462948d5f0dcb347cd5501dec1866bac9",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "ebe97397cb329ef9bb4106ab2cf591c4cca56475cdba1fb6401ac5fa0669110e",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/services/iop_rpc.h": "00636d1f30f54e949eb1eadf29ae06d2c542a4fb6d0190ad6fc83ed25912b0ad",
         "ps2xIOP/include/ps2x/iop/iop_types.h": "9e56b9ea124660aab3a43e05c779c8cc40d2f6a03ca12480b32741c820ab0ab6",
         "ps2xIOP/src/emulator/services/iop_reboot.h": "0426ad7643e949abfc6067e3b505b548774ccf3db9862868d10a9202763e4887"
@@ -1222,7 +1250,7 @@
         "ps2xIOP/src/emulator/core/iop_cpu.h": "4b1b6a1dc99c4a0254367357069721c462948d5f0dcb347cd5501dec1866bac9",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "ebe97397cb329ef9bb4106ab2cf591c4cca56475cdba1fb6401ac5fa0669110e",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/services/iop_rpc.h": "00636d1f30f54e949eb1eadf29ae06d2c542a4fb6d0190ad6fc83ed25912b0ad",
         "ps2xIOP/include/ps2x/iop/iop_types.h": "9e56b9ea124660aab3a43e05c779c8cc40d2f6a03ca12480b32741c820ab0ab6",
         "ps2xIOP/src/emulator/services/iop_reboot.h": "0426ad7643e949abfc6067e3b505b548774ccf3db9862868d10a9202763e4887",
@@ -1266,7 +1294,7 @@
       "source": "ps2xIOP/src/emulator/imports/iop_imports.cpp",
       "source_sha256": "b249cb1141a9bf315686924590e932719736d8ea55aea33c8fd7fca63ffb9596",
       "header_pins": {
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "ebe97397cb329ef9bb4106ab2cf591c4cca56475cdba1fb6401ac5fa0669110e",
         "ps2xIOP/src/emulator/imports/iop_imports.h": "f11d5f178974a3a7ba5230d60500ceeaa48b43b022020cbb9e577e1e6a1a42d7"
@@ -1311,7 +1339,7 @@
       "source": "ps2xIOP/src/emulator/imports/iop_heaplib.cpp",
       "source_sha256": "263ec598efc88f8774b54bd886b9568e21fe1851bcec0312960da95dcc0b0b35",
       "header_pins": {
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/core/iop_cpu.h": "4b1b6a1dc99c4a0254367357069721c462948d5f0dcb347cd5501dec1866bac9",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "ebe97397cb329ef9bb4106ab2cf591c4cca56475cdba1fb6401ac5fa0669110e",
@@ -1359,10 +1387,10 @@
       "header_pins": {
         "ps2xIOP/src/emulator/imports/iop_cdvd.h": "2a445cb297e02918d24a98d8eb458b133c9b2cd9676d1cb287b0ee870a228fbc",
         "ps2xIOP/src/emulator/core/iop_cpu.h": "4b1b6a1dc99c4a0254367357069721c462948d5f0dcb347cd5501dec1866bac9",
-        "ps2xIOP/src/emulator/core/iop_kernel.h": "c5841d4c6908c3d499a7b207624c314ec6b26d3b8e51b9e202bac0ec8458cffb",
+        "ps2xIOP/src/emulator/core/iop_kernel.h": "7ef59a2c7b7ea4384f9ca1c4f4d979d45f41edd4849654472d2125ace0b29d14",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "a37bf38b5b15cce2a399f92acf8fdaf2431339afc0ef7ab391f47f9e52e889de",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/include/ps2x/iop/iop_host.h": "ec1870f36deedf82a5e8039f920a90b280480c4375912bc0b8b29e92e70e7272",
         "ps2xIOP/include/ps2x/iop/iop_types.h": "9e56b9ea124660aab3a43e05c779c8cc40d2f6a03ca12480b32741c820ab0ab6",
         "ps2xIOP/include/ps2x/iop/ps2_path.h": "e22aee8d89eea41bc5e279d461c8de4707bfb06b459be75cc6cdfca8f11bf15f"
@@ -1406,11 +1434,11 @@
       "header_pins": {
         "ps2xIOP/src/emulator/services/iop_rpc.h": "00636d1f30f54e949eb1eadf29ae06d2c542a4fb6d0190ad6fc83ed25912b0ad",
         "ps2xIOP/include/ps2x/iop/iop_types.h": "9e56b9ea124660aab3a43e05c779c8cc40d2f6a03ca12480b32741c820ab0ab6",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/services/iop_reboot.h": "0426ad7643e949abfc6067e3b505b548774ccf3db9862868d10a9202763e4887",
         "ps2xIOP/src/emulator/core/iop_cpu.h": "4b1b6a1dc99c4a0254367357069721c462948d5f0dcb347cd5501dec1866bac9",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "a37bf38b5b15cce2a399f92acf8fdaf2431339afc0ef7ab391f47f9e52e889de",
-        "ps2xIOP/src/emulator/core/iop_kernel.h": "c5841d4c6908c3d499a7b207624c314ec6b26d3b8e51b9e202bac0ec8458cffb",
+        "ps2xIOP/src/emulator/core/iop_kernel.h": "7ef59a2c7b7ea4384f9ca1c4f4d979d45f41edd4849654472d2125ace0b29d14",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sif_smflag.h": "09144a28173edd1c93c3f6fc8114c7a348b1fae4a6a881648f1871218a8563ad",
         "ps2xIOP/src/emulator/core/iop_sif_command_receive_host.h": "2b3d329a6c6ebd2ea6efdc6c6869e56c941059c48d0e8b1527a6c9767aa3d49c",
@@ -1460,7 +1488,7 @@
         "ps2xIOP/include/ps2x/iop/iop_host.h": "ec1870f36deedf82a5e8039f920a90b280480c4375912bc0b8b29e92e70e7272",
         "ps2xIOP/include/ps2x/iop/iop_subsystem.h": "fd83025d3a7a0ff982358486c26e2f813e4ae2732a30b4e5a28eda8deb141632",
         "ps2xIOP/include/ps2x/iop/iop_types.h": "9e56b9ea124660aab3a43e05c779c8cc40d2f6a03ca12480b32741c820ab0ab6",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "ebe97397cb329ef9bb4106ab2cf591c4cca56475cdba1fb6401ac5fa0669110e",
         "ps2xIOP/src/emulator/services/iop_module_loader.h": "82e7f192e9f67dee6beb24a5bd35bda4f7c6464b550fe2c7fde5bef2b8b5aeba"
@@ -1503,11 +1531,11 @@
       "member": "iop_memory.obj",
       "cohort": "current",
       "source": "ps2xIOP/src/emulator/core/iop_memory.cpp",
-      "source_sha256": "e12f5a675b954d710db65e2961657bc045dd417ec86893c82bbe7cea0c3ae5af",
+      "source_sha256": "a5e60edf05bed5418949d33e121c016930e38e22dbd26851b373f9e44b94854f",
       "header_pins": {
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "a37bf38b5b15cce2a399f92acf8fdaf2431339afc0ef7ab391f47f9e52e889de",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/core/iop_spu2_registers.h": "f3baa5628eb7303c9b058a5c827659f29311ca7d64ac9b6d4a01873fa2de489f",
         "ps2xIOP/src/emulator/core/iop_sif_smflag.h": "09144a28173edd1c93c3f6fc8114c7a348b1fae4a6a881648f1871218a8563ad",
         "ps2xIOP/src/emulator/imports/iop_cdvd.h": "2a445cb297e02918d24a98d8eb458b133c9b2cd9676d1cb287b0ee870a228fbc",
@@ -1549,13 +1577,13 @@
       "member": "iop_kernel.obj",
       "cohort": "current",
       "source": "ps2xIOP/src/emulator/core/iop_kernel.cpp",
-      "source_sha256": "1d910f3ce8b3c3cb94d94ddb998e116a966cc4a592352522f95dcd117fdaf3ee",
+      "source_sha256": "85d90664e63563978a54e3b993e11d2966027bb4521c06539697def9bde204db",
       "header_pins": {
-        "ps2xIOP/src/emulator/core/iop_kernel.h": "c5841d4c6908c3d499a7b207624c314ec6b26d3b8e51b9e202bac0ec8458cffb",
+        "ps2xIOP/src/emulator/core/iop_kernel.h": "7ef59a2c7b7ea4384f9ca1c4f4d979d45f41edd4849654472d2125ace0b29d14",
         "ps2xIOP/src/emulator/core/iop_cpu.h": "4b1b6a1dc99c4a0254367357069721c462948d5f0dcb347cd5501dec1866bac9",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "a37bf38b5b15cce2a399f92acf8fdaf2431339afc0ef7ab391f47f9e52e889de",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/core/iop_research_cpu.h": "44c7be7934141ef6156b21cebc01da7827c3ff9196c461128a191444a3f204d9",
         "ps2xIOP/include/ps2x/research_observation.h": "201faf11eb2eb41b138049be367f880833fb39eb61697189d7ad69694dcfdfed",
         "ps2xIOP/src/emulator/iop_emulator_const.h": "1e76ad50b353406eb66a21a05116195a9913b0570020ef49851a00edd3adad78",
@@ -1598,7 +1626,7 @@
       "source": "ps2xIOP/src/emulator/core/iop_cpu.cpp",
       "source_sha256": "c9292aaca3a5eb66596f4d5416599b76c3bbefecaa06e6f7b61d8a5b81e3a31c",
       "header_pins": {
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/core/iop_cpu.h": "4b1b6a1dc99c4a0254367357069721c462948d5f0dcb347cd5501dec1866bac9",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "ebe97397cb329ef9bb4106ab2cf591c4cca56475cdba1fb6401ac5fa0669110e"
@@ -1653,7 +1681,7 @@
         "ps2xIOP/include/ps2x/research_observation.h": "201faf11eb2eb41b138049be367f880833fb39eb61697189d7ad69694dcfdfed",
         "ps2xIOP/src/emulator/core/iop_sio2_wire_trace.h": "9a8275878c4051e61caa0283500c9582ca3714f5d3a57c4a8697f3d93cd461ba",
         "ps2xIOP/src/emulator/core/iop_sio2.h": "a37bf38b5b15cce2a399f92acf8fdaf2431339afc0ef7ab391f47f9e52e889de",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/emulator/iop_measurement.h": "bf393b368f3d444a9bbee01944863c1cbd38443a5e264411e9114ed86f736257",
         "ps2xIOP/src/emulator/services/iop_reboot_peer.h": "c3ba4e86c420d7f8a8ab019dcfee13b9e0ea0ede582e199046a9ec6f24f1cb0b",
         "ps2xIOP/src/emulator/imports/iop_cdvd.h": "2a445cb297e02918d24a98d8eb458b133c9b2cd9676d1cb287b0ee870a228fbc",
@@ -1661,7 +1689,7 @@
         "ps2xIOP/src/emulator/imports/iop_imports.h": "f11d5f178974a3a7ba5230d60500ceeaa48b43b022020cbb9e577e1e6a1a42d7",
         "ps2xIOP/src/emulator/imports/iop_intrman.h": "1fd788324f5d4ac32cd5b85a32129226f94b334925345378be57709f7c367126",
         "ps2xIOP/src/emulator/imports/iop_ioman.h": "aaca0b612a445f363cf890ab89ca16068d53dfcc4012923c7b6414f8724db71c",
-        "ps2xIOP/src/emulator/core/iop_kernel.h": "c5841d4c6908c3d499a7b207624c314ec6b26d3b8e51b9e202bac0ec8458cffb",
+        "ps2xIOP/src/emulator/core/iop_kernel.h": "7ef59a2c7b7ea4384f9ca1c4f4d979d45f41edd4849654472d2125ace0b29d14",
         "ps2xIOP/src/emulator/imports/iop_loadcore.h": "fa94ad6a405ec2397402bb953431a19a91e5db8daf050cc4c4c13bf8a0f2b605",
         "ps2xIOP/src/emulator/core/iop_memory.h": "cea0a2888a4626ae3f428c32e55513d2b4c4fe20fdfb704e393c4c650ddd6d21",
         "ps2xIOP/src/emulator/core/iop_spu2_registers.h": "f3baa5628eb7303c9b058a5c827659f29311ca7d64ac9b6d4a01873fa2de489f",
@@ -1714,7 +1742,7 @@
       "member": "iop_subsystem.obj",
       "cohort": "current",
       "source": "ps2xIOP/src/iop_subsystem.cpp",
-      "source_sha256": "417f7b7bffc3b01766e94d50ff1e253850e0f39b366565ab7ab45f890e5d5e46",
+      "source_sha256": "25518949d0e6e12878f2ec5272eeb69b3040154ded98a15713238c006a07fe2f",
       "header_pins": {
         "ps2xRuntime/src/lib/research/ae3_frame_costs.h": "b6e6e828867f82abcab001d40c7a937ad614b961468656cc155b9646c7b44a85",
         "ps2xIOP/include/ps2x/iop/iop_subsystem.h": "fd83025d3a7a0ff982358486c26e2f813e4ae2732a30b4e5a28eda8deb141632",
@@ -1726,7 +1754,7 @@
         "ps2xIOP/src/emulator/iop_emulator.h": "5fd4303d8e96ada43933ceab70b48f6b1996c8113d083b15797ea0ca91c39fd5",
         "ps2xIOP/src/emulator/services/iop_reboot.h": "0426ad7643e949abfc6067e3b505b548774ccf3db9862868d10a9202763e4887",
         "ps2xIOP/src/emulator/services/iop_reboot_image.h": "7cd90aa7d30bb7865c7f7c3b9106ce4a50862e7b6cc93ee31a421b6b885c447d",
-        "ps2xIOP/include/ps2x/iop/research_failure.h": "efc9bb53b202482f66e3cb38fbb5da941fae41da3d08ee89e3eb80ee27940484",
+        "ps2xIOP/include/ps2x/iop/research_failure.h": "9358ff9f4a699d35271bea1740ea51ff258ab816ef903c79629913520ff03a8d",
         "ps2xIOP/src/module_factories.h": "4ff2fe27889f157d10cc9c9edb3db6cd197cefdb718f505b924d257505d3c22f",
         "ps2xIOP/include/ps2x/iop/ps2_path.h": "e22aee8d89eea41bc5e279d461c8de4707bfb06b459be75cc6cdfca8f11bf15f"
       },

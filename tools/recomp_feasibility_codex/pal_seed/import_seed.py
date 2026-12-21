@@ -95,7 +95,7 @@ def prepare(root, elf_path, output):
                   mapped_entries=len(entries), body_ranges=spans, preserved_range_overlaps=overlaps,
                   initializer_targets=len(initializers), missing_initializers=missing, boot_entry=boot_entry,
                   output_map=str(mapped), output_fingerprint=output_pin, legacy_hull_map=False,
-                  evidence="exact previously admitted warm142/map1 address metadata revalidated against local ELF",
+                  evidence="PAL address metadata revalidated against the local ELF",
                   source_flow_regenerated=False, whole_game_coverage_proven=False, errors=[])
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"Verified {len(entries)} mapped entries and {len(initializers)} ELF initializers: {output / 'report.json'}")

@@ -50,5 +50,209 @@
   },
   "saves": [
     "{install}/local/game/profile/slot0.ps2"
+  ],
+  "config": [
+    {
+      "id": "main",
+      "format": "json",
+      "file": [
+        {
+          "path": "{install}/local/launcher-options.json"
+        }
+      ]
+    },
+    {
+      "id": "scale",
+      "format": "json",
+      "file": [
+        {
+          "path": "{install}/local/launcher.json"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "resolution_scale",
+      "label": "Internal resolution",
+      "in": "scale",
+      "defaults": {
+        "resolution_scale": "1"
+      },
+      "choices": [
+        {
+          "label": "1×",
+          "set": {
+            "resolution_scale": "1"
+          }
+        },
+        {
+          "label": "2×",
+          "set": {
+            "resolution_scale": "2"
+          }
+        },
+        {
+          "label": "3×",
+          "set": {
+            "resolution_scale": "3"
+          }
+        }
+      ]
+    },
+    {
+      "id": "target_fps",
+      "label": "Display frame rate",
+      "in": "main",
+      "defaults": {
+        "target_fps": "50"
+      },
+      "choices": [
+        {
+          "label": "50 FPS",
+          "set": {
+            "target_fps": "50"
+          }
+        },
+        {
+          "label": "60 FPS",
+          "set": {
+            "target_fps": "60"
+          }
+        },
+        {
+          "label": "75 FPS",
+          "set": {
+            "target_fps": "75"
+          }
+        },
+        {
+          "label": "90 FPS",
+          "set": {
+            "target_fps": "90"
+          }
+        },
+        {
+          "label": "100 FPS",
+          "set": {
+            "target_fps": "100"
+          }
+        },
+        {
+          "label": "120 FPS",
+          "set": {
+            "target_fps": "120"
+          }
+        },
+        {
+          "label": "144 FPS",
+          "set": {
+            "target_fps": "144"
+          }
+        },
+        {
+          "label": "150 FPS",
+          "set": {
+            "target_fps": "150"
+          }
+        },
+        {
+          "label": "165 FPS",
+          "set": {
+            "target_fps": "165"
+          }
+        },
+        {
+          "label": "180 FPS",
+          "set": {
+            "target_fps": "180"
+          }
+        },
+        {
+          "label": "200 FPS",
+          "set": {
+            "target_fps": "200"
+          }
+        },
+        {
+          "label": "240 FPS",
+          "set": {
+            "target_fps": "240"
+          }
+        },
+        {
+          "label": "250 FPS",
+          "set": {
+            "target_fps": "250"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "in": "main",
+      "defaults": {
+        "vsync": "false"
+      },
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "vsync": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "vsync": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": "show_stats",
+      "label": "Show FPS and game speed",
+      "in": "main",
+      "defaults": {
+        "show_stats": "false"
+      },
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "show_stats": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "show_stats": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": "background_controller",
+      "label": "Controller input in background",
+      "in": "main",
+      "defaults": {
+        "background_controller": "false"
+      },
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "background_controller": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "background_controller": "true"
+          }
+        }
+      ]
+    }
   ]
 }

@@ -23,8 +23,8 @@ HOT_CONTROL = "ps2_vu0_hot_blocks_control.h"
 DIRECT_WORDS = "ps2_vu0_form13_direct_words.inc"
 EXPECTED = {
     "ps2_vu0_form13.inc": "cd4d74dcd494b2c0d95ee2badc14f970b441c93cf82def352c1909a3327704e6",
-    "ps2_vu0_matrix_whole.inc": "a5cd12447775b514ddd284255ce684b52cdd91357b6d0b9e7ae36bb8fa9196a3",
-    HOT_INCLUDE: "c0b4813b4e25739dfe77302a50ddcd30b425936ade7727248b9367ca6b12945f",
+    "ps2_vu0_matrix_whole.inc": "1c8a3750aba0277e3a23078a7548a4d6f6e136489c2317d52cbded95fc8fa9d1",
+    HOT_INCLUDE: "86687dbc54e523eda7076147fb78d2997c24a9537b498157d0e7adfc0051521a",
     HOT_CONTROL: "281297dbdb832c82c596567f84428adda7d3a0f2718eecf7a9f34c549b4ea003",
     "form13_normal_only.cpp": "b5026ab5e02972ba78290f839a104a7885bc651fe6753caa24b1a352e6add4a7",
     DIRECT_WORDS: "4034fac6acc351ffed12bf7472696dbeeeacf0cb6a23308594059700b3d65ef6",
@@ -35,12 +35,13 @@ from extract_vu0_code import extract
 from generate_clean_form13 import generate as form13, sha
 
 
-def git_apply(directory, patch, strip=1):
+def git_apply(directory, patch, strip=1, *, zero_context=False):
     env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(directory))
     for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         env.pop(key, None)
+    options = ["--unidiff-zero"] if zero_context else []
     subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf",
-                    "apply", f"-p{strip}", "--whitespace=nowarn", str(patch)],
+                    "apply", *options, f"-p{strip}", "--whitespace=nowarn", str(patch)],
                    cwd=directory, env=env, check=True)
 
 
@@ -105,6 +106,39 @@ def write_hot(code, core, output, scratch):
     shutil.copyfile(scheduled / HOT_CONTROL, output / HOT_CONTROL)
 
 
+def schedule_flag_ticks(include):
+    """Specialize only the three checked straight-line VU0 bodies."""
+    source = include.read_bytes()
+    if sha(source) != "c4093506d62b075ca84581f1f7abb2e290ec40dc32f631afa20939f165d61606":
+        raise ValueError("The VU0 flag schedule needs review for this input.")
+
+    # Entry has no outstanding flags. Allocate the first free slot before
+    # retiring the result from four cycles ago. The matrix shortcut leaves
+    # the same three outstanding results in slots 1, 2 and 3 as the slow path.
+    # Gaps still use advanceTo. The two merged ticks have branch-dependent slots.
+    clip = "-------" + "0123" * 10 + "01--01--??"
+    transform = "---" + "0123" * 5 + "-------"
+    schedule = clip + transform + clip
+    text = source.decode("utf-8")
+    tick = "    const auto tick = [&]() {"
+    scan = "        for (FlagPipelineEntry &entry : m_flagPipeline)\n        {"
+    clear = "            entry = {};\n        }"
+    if any(text.count(part) != 3 for part in (tick, scan, clear)):
+        raise ValueError("Unexpected VU0 flag pipeline.")
+    text = text.replace(tick, "    const auto tick = [&](unsigned slot) {")
+    text = text.replace(scan, """        const unsigned end = slot == 9u ? 8u : slot == 8u ? 0u : slot + 1u;
+        for (unsigned index = slot < 8u ? slot : 0u; index < end; ++index)
+        {
+            FlagPipelineEntry &entry = m_flagPipeline[index];""")
+    text = text.replace(clear, "            clearVuResetField(entry);\n        }")
+    chunks = text.split("tick();")
+    if len(chunks) != len(schedule) + 1:
+        raise ValueError("Unexpected VU0 tick count.")
+    slots = schedule.replace("-", "8").replace("?", "9")
+    body = "".join(chunk + f"tick({slot}u);" for chunk, slot in zip(chunks[:-1], slots, strict=True))
+    include.write_bytes((body + chunks[-1]).encode("utf-8"))
+
+
 def publish_inputs(ready, output):
     """Wait for Windows to release newly written files without replacing another build."""
     for attempt in range(10):
@@ -128,7 +162,9 @@ def prepare(elf, core, output):
     clean_form13 = json.loads(Path(__file__).with_name("manifest.json").read_bytes())["form13_clean_entry"]
     variant = "simd"
     expected = EXPECTED.copy()
-    if core_sha256 == clean_form13["after"]["sha256"]:
+    # The fresh-entry executor retains the clean Form13 entry.
+    if core_sha256 in (clean_form13["after"]["sha256"],
+                       "52a57d897aeff2ea5fd4bb0c27a2542a779d4af4e9361cd44eb16a26ef4bce72"):
         variant = "clean-entry"
         expected["ps2_vu0_form13.inc"] = clean_form13["include_sha256"]
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -145,6 +181,8 @@ def prepare(elf, core, output):
         write_matrix(code, ready, scratch)
         write_hot(code_path, core, ready, scratch)
         write_direct_words(code, ready)
+        git_apply(ready, Path(__file__).with_name("patches") / "vu0-fresh-executor.patch", strip=2, zero_context=True)
+        schedule_flag_ticks(ready / HOT_INCLUDE)
         pins = {name: sha((ready / name).read_bytes()) for name in EXPECTED}
         if pins != expected:
             raise ValueError(f"Generated VU0 files differ: {', '.join(k for k in pins if pins[k] != expected[k])}")

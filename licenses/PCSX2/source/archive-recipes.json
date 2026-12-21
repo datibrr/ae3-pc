@@ -28,8 +28,8 @@
     }
   },
   "gs_dll": {
-    "bytes": 2679808,
-    "sha256": "031f17d7b04a9423a0f55f02d437e5628a9067d724618841e16a4c158c3b1a99"
+    "bytes": 2704896,
+    "sha256": "268be3575632f1e50e3f4e16e7c3869a72107b738d872950908c68a8cb124ddf"
   },
   "microvu_dlls": {
     "primary": {
@@ -136,13 +136,13 @@
       "overlay_files": 4,
       "manifest_original": {
         "path": "PCSX2/source/gs/manifest.json",
-        "bytes": 4623,
-        "sha256": "34146f2bfc9ff8250fe5329c5665110c8cc376ca1ad6a8bba49504c3a26d1a76"
+        "bytes": 4833,
+        "sha256": "5a536ccf1c4e6f09963235b2eb59e788e61f2b393b1a8a11577ecbd0635b8620"
       },
       "manifest_staging": {
         "path": "PCSX2/source/gs/manifest.json",
-        "bytes": 4623,
-        "sha256": "f972ec2e2832c1a31ff707924bbef926ff65aecc74a9a497ecd495ec3f6bd9fa"
+        "bytes": 4833,
+        "sha256": "dd2a78a779c55335f8805c8d1776b84fa79aa28f95a66c656d85ff2346bf0691"
       },
       "modified_json_fields": [
         "archives.pcsx2.tar.gz.sha256",

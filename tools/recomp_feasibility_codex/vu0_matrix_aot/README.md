@@ -1,6 +1,6 @@
 # VU0 whole matrix block
 
-This portable form of CLAUDE1's AOT2 generator reproduces the exact native-checked
+The portable AOT2 generator reproduces the exact native-checked
 Core and private include. Pass an unchanged Owner Core and your own local
 4096-byte VU0 code image explicitly:
 

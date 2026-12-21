@@ -29,7 +29,7 @@ DEFAULT_HOST_SOURCE = PROJECT / "release/host-source"
 DEFAULT_PS2RECOMP = PROJECT / "external/PS2Recomp"
 sys.path[:0] = [str(TOOLS / "release"), str(TOOLS), str(CODEX)]
 from compile_generated import (  # noqa: E402
-    NINJA, VS_BUILD_TOOLS, msvc_environment_command, parse_msvc_environment,
+    NINJA, VS_BUILD_TOOLS, msvc_environment_command, parse_msvc_environment, without_foreign_flags,
 )
 from release.package_identity import BUILD_ID_FIELD, GROUPED_TEST_MARKER, read_build_id  # noqa: E402
 from resume_generated import RESUME_REBUILD_REQUIRED  # noqa: E402
@@ -120,6 +120,8 @@ class Config:
     package_build_id: str | None = None
     grouped_ee: bool = False
     pal_hud_anchors: bool = False
+    reuse_ee: bool = False  # The Windows installer opts in for ungrouped builds.
+    hot_ee: bool = False  # Explicit opt-in for source builds. The standard Windows package enables this automatically.
 
 
 @dataclass
@@ -329,7 +331,8 @@ def capture_environment(folder, run):
                          "„C++-CMake-Tools für Windows“ ergänzen.")
     _, script, command = toolchain_commands(folder)
     script.write_text(environment_script(dev_cmd), encoding="ascii", newline="")
-    setup = os.environ.copy()
+    # CL, _CL_, LINK und _LINK_ der Shell gelangen weder in VsDevCmd noch in einen Bauschritt.
+    setup = without_foreign_flags(os.environ)
     setup.pop("VSCMD_DEBUG", None)  # Der Debugmodus schreibt die ganze Umgebung in Protokolle.
     setup["VSCMD_SKIP_SENDTELEMETRY"] = "1"
     # Die Ausgabe von `set` bleibt im Speicher und wird nie angezeigt oder gespeichert.
@@ -348,7 +351,7 @@ def capture_environment(folder, run):
     if result.returncode:
         raise VsDevCmdError(result)
     try:
-        env = parse_msvc_environment(result.stdout, preserve_case=True)
+        env = without_foreign_flags(parse_msvc_environment(result.stdout, preserve_case=True))
     except ValueError:
         raise BuildError("VsDevCmd lieferte keine gültige UTF-16LE-Entwicklerumgebung.") from None
     upper = {name.upper(): value for name, value in env.items()}
@@ -392,9 +395,15 @@ def plan_steps(cfg, vs_install=VS_BUILD_TOOLS):
     runner_objects = prebuilt / "runner-objects" if "runner-objects" in cfg.prebuilt_groups else work / "runner-objects"
     ui = prebuilt / "ui" if "ui" in cfg.prebuilt_groups else work / "ui"
     ee_options = ["--grouped-ninja"] if cfg.grouped_ee else []
+    resume_options = [] if cfg.grouped_ee else ["--jobs", cfg.jobs]
+    if cfg.reuse_ee and not cfg.grouped_ee:
+        ee_options.append("--stage-headers")
     hud_options = ["--pal-hud-anchors"] if cfg.pal_hud_anchors else []
     package_options = ["--package-build-id", cfg.package_build_id] if cfg.package_build_id else []
     license_inputs = work / "license-inputs.json"
+    hot = hot_enabled(cfg)
+    hot_options = ["--hot", work / "ee-hot"] if hot else []
+    host_options = ["--optimize-host"] if hot else []
 
     def write_license_inputs():
         inputs = dict(tools=CODEX, host_receipt=work / "host/receipt.json", link_receipt=work / "link/receipt.json",
@@ -437,7 +446,7 @@ def plan_steps(cfg, vs_install=VS_BUILD_TOOLS):
             "--lookups", work / "lookups", "--generated-ee", generated, "--deps", prebuilt / "host-deps",
             "--ffmpeg-mpeg2", prebuilt / "ffmpeg/installed", "--microvu-primary", prebuilt / MICROVU_PRIMARY,
             "--microvu-secondary", prebuilt / MICROVU_SECONDARY, "--late-bosses",
-            "--jobs", host_jobs, "--out", work / "host"),
+            "--jobs", host_jobs, "--out", work / "host", *host_options),
             complete_json(work / "host/receipt.json", work / "host/ae3_research_runtime.lib")),
     ]
     if "runner-objects" not in cfg.prebuilt_groups:
@@ -460,13 +469,15 @@ def plan_steps(cfg, vs_install=VS_BUILD_TOOLS):
             "--no-runtime-logs", "--vcvars-ver", TOOLSET, "--winsdk", WINDOWS_SDK, "--parallel", cfg.jobs,
             "--out", work / "ee-build", "--run", *ee_options),
             complete_json(work / "ee-build/report.json", work / "ee-build/build/build.ninja"),
-            resume_command=python(CODEX / "resume_generated.py", "--out", work / "ee-build", "--run"),
+            resume_command=python(CODEX / "resume_generated.py", "--out", work / "ee-build", "--run",
+                                  *resume_options),
             progress_log=ninja_log, progress_unit=" Gruppen" if cfg.grouped_ee else ""),
         Step("link", work / "link", python(
             HOST / "link_windows.py", "--ee-build", work / "ee-build", "--entry-objects", runner_objects,
             "--host", work / "host/ae3_research_runtime.lib", "--iop", prebuilt / "iop/ae3_research_iop.lib",
             "--raylib", ui / "raylib.lib", "--imgui", ui / "ae3_imgui.lib", "--rlimgui", ui / "ae3_rlimgui.lib",
-            "--ffmpeg", prebuilt / FFMPEG_BIN, "--ffmpeg-mpeg2", "--studio-f", "--late-bosses", "--out", work / "link"),
+            "--ffmpeg", prebuilt / FFMPEG_BIN, "--ffmpeg-mpeg2", "--studio-f", "--late-bosses", "--out", work / "link",
+            *hot_options),
             complete_json(work / "link/receipt.json", work / "link/ae3_research_runner.exe")),
         Step("lizenzen", work / "licenses", python(
             HOST / "licenses/stage_licenses.py", "--inputs", license_inputs, "--out", work / "licenses",
@@ -483,6 +494,10 @@ def plan_steps(cfg, vs_install=VS_BUILD_TOOLS):
         Step("pruefung", None, python(
             TOOLS / "recomp_release_preflight.py", "verify", "--root", work / "windows-runtime", isolated=True)),
     ]
+    if hot:
+        steps.insert([step.name for step in steps].index("link"), Step("ee-hot", work / "ee-hot", python(
+            TOOLS / "release/ee_hot.py", "--ee-build", work / "ee-build", "--out", work / "ee-hot",
+            "--jobs", cfg.jobs), hot_complete(work / "ee-build", work / "ee-hot")))
     return steps
 
 
@@ -502,18 +517,23 @@ def save_state(path, state):
 def open_state(cfg, resume, fresh=False):
     path = cfg.work / STATE_FILE
     if not resume:
+        parked = None
         if cfg.work.exists() and fresh:
             # Der Launcher bietet "neu bauen" und andere ISO-Abbilder an: der alte Bau wird nur beiseitegelegt.
-            set_aside(cfg.work)
+            parked = set_aside(cfg.work)
         if cfg.work.exists():
             raise BuildError(f"Unter {cfg.work} liegt bereits ein Bau. Mit --resume fortsetzen "
                              "oder den Ordner selbst entfernen.")
         cfg.work.mkdir(parents=True)
         state = dict(schema=1, **identity(cfg), completed=[])
+        if cfg.reuse_ee and parked and not cfg.grouped_ee:
+            state["ee_previous"] = parked.name
         if cfg.grouped_ee:
             state["grouped_ee"] = True
         if cfg.pal_hud_anchors:
             state["pal_hud_anchors"] = True
+        if hot_enabled(cfg):
+            state["hot_ee"] = True
         save_state(path, state)
         return state
     if not path.is_file():
@@ -525,6 +545,8 @@ def open_state(cfg, resume, fresh=False):
         changed.append("grouped_ee")
     if state.get("pal_hud_anchors", False) != cfg.pal_hud_anchors:
         changed.append("pal_hud_anchors")
+    if state.get("hot_ee", False) != hot_enabled(cfg):
+        changed.append("hot_ee")
     if state.get("schema") != 1 or changed:
         raise BuildError("Der vorhandene Bau gehört zu anderen Eingaben (" + ", ".join(changed or ["schema"])
                          + "). Den Ordner selbst entfernen und neu beginnen.")
@@ -549,29 +571,94 @@ def resumable_compile(output):
         return False
 
 
+# Heiße EE-Schicht (ee-hot)
+
+
+def hot_enabled(cfg):
+    # ee_hot needs the staged headers of the reusable neutral build; only then optimize the host too.
+    return (cfg.hot_ee or bool(cfg.package_build_id)) and cfg.reuse_ee and not cfg.grouped_ee and not cfg.pal_hud_anchors
+
+
+def check_package_mode(cfg):
+    if not cfg.package_build_id:
+        return
+    if cfg.pal_hud_anchors or cfg.grouped_ee != (PROJECT / GROUPED_TEST_MARKER).is_file():
+        raise BuildError("Dieser Bau muss den im Paket festgelegten Kompiliermodus verwenden.")
+    if not cfg.grouped_ee and not hot_enabled(cfg):
+        raise BuildError("Für dieses Paket wird der optimierte Bau benötigt.")
+
+
+def hot_complete(ee_build, out):
+    def check():
+        try:
+            import ee_hot
+            report = ee_hot.checked_report(ee_build)
+            linker = Path(report["compiler_sdk_paths"]["compiler"]).with_name("link.exe")
+            return len(ee_hot.verified(ee_build, out, report, linker)) == 200
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+    return check
+
+
+def host_compiler_changed(cfg, step, env):
+    """The optimized archive and the EE units must use the same MSVC toolset."""
+    if step.name != "hostarchiv" or not hot_enabled(cfg):
+        return False
+    import ee_hot
+    path = {key.upper(): value for key, value in env.items()}.get("PATH", "")
+    compiler = shutil.which("cl.exe", path=path)
+    try:
+        recorded = read_json(step.output / "receipt.json")["toolset"]
+        return compiler is None or ee_hot.toolset(Path(compiler)) != recorded
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+
+
 # Ausführung
 
 
 class NinjaProgress:
     def __init__(self, find_log, emit=print, unit=""):
         self.find_log, self.emit, self.last, self.unit = find_log, emit, None, unit
+        self.previous = None
+        self.available = True
+
+    def begin_attempt(self):
+        # Both drivers create an exclusive compile.log. A resume writes to a new directory.
+        self.last = None
+        try:
+            self.previous = self.find_log()
+            self.available = True
+        except OSError:
+            # Never attribute an unreadable prior attempt to the current process.
+            self.available = False
 
     def poll(self):
-        log = self.find_log()
-        if log is None:
+        if not self.available:
             return
         try:
+            log = self.find_log()
+            if log is None or log == self.previous:
+                return
             with log.open("rb") as stream:
                 stream.seek(0, 2)
                 stream.seek(max(0, stream.tell() - 4096))
-                matches = NINJA_PROGRESS.findall(stream.read())
+                data = stream.read()
         except OSError:
             return
+        if data.strip() == b"ninja: no work to do.":
+            if self.last != "reused":
+                self.last = "reused"
+                self.emit("EE-Phase: reused", flush=True)
+            return
+        matches = NINJA_PROGRESS.findall(data)
         if matches:
             done, total = map(int, matches[-1])
             if done != self.last:
                 self.last = done
                 percent = 100 * done / total if total else 0.0
+                if done < total:
+                    percent = min(percent, 99.9)
                 self.emit(f"  EE-Kompilierung: {percent:.1f} %{self.unit} ({done}/{total})", flush=True)
 
 
@@ -579,6 +666,8 @@ def execute(command, log, env, progress=None, interval=2.0):
     with retry_locked(log.open, "ab") as stream:
         stream.write(f"\n$ {subprocess.list2cmdline(map(str, command))}\n".encode("utf-8"))
         stream.flush()
+        if progress is not None:
+            progress.begin_attempt()
         # Niedrige Priorität erbt sich auf Ninja und alle Compilerläufe: der Rechner bleibt bedienbar.
         process = subprocess.Popen([str(part) for part in command], cwd=PROJECT, env=env,
                                    stdout=stream, stderr=subprocess.STDOUT,
@@ -617,7 +706,7 @@ def run_steps(cfg, steps, state, env, executor=execute, emit=print):
     for index, step in enumerate(steps, 1):
         emit(f"SCHRITT {index}/{total} {step.name}", flush=True)
         if index <= len(completed):
-            if step.done is not None and step.done():
+            if step.done is not None and step.done() and not host_compiler_changed(cfg, step, env):
                 emit("  bereits erledigt", flush=True)
                 continue
             if step.done is not None:
@@ -635,12 +724,37 @@ def run_steps(cfg, steps, state, env, executor=execute, emit=print):
             retry_locked(step.prepare)
         log = logs / f"{index:02}-{step.name}.log"
         progress = NinjaProgress(step.progress_log, emit, step.progress_unit) if step.progress_log is not None else None
+        reuse = cfg.reuse_ee and not cfg.grouped_ee and step.name == "ee-kompilierung"
+        renew = False
+        if reuse:
+            import ee_reuse
+            # Resuming a compile whose seal was pending and never pinned: a receipt
+            # left by the interrupted seal may be renewed, never reused.
+            renew = (command is step.resume_command and bool(state.get("ee_pending"))
+                     and "ee_pin" not in state)
+            state.pop("ee_pin", None)
+            if command is step.command:
+                state.pop("ee_pending", None)
+                profile = ee_reuse.prepare(step, state, env, log, executor, emit, cfg.jobs)
+                if profile:
+                    # A later --resume must match the profile from before compilation.
+                    state["ee_pending"] = ee_reuse.profile_pin(profile)
+                    if step.output.exists():
+                        command = step.resume_command
+                elif step.output.exists():
+                    set_aside(step.output)
+                save_state(state_path, state)
         for attempt in range(2):
             # Logs are appended on resume. Never retry because of a previous run's lock.
             start = retry_locked(log.stat).st_size if log.exists() else 0
+            if reuse:
+                emit("EE-Phase: build", flush=True)
             status = executor(command, log, env, progress)
             if command is step.resume_command and status == RESUME_REBUILD_REQUIRED:
                 emit(f"  Compiler-Eingaben geändert. Alter Bau gesichert unter {set_aside(step.output)}.", flush=True)
+                if reuse:
+                    state.pop("ee_pending", None)
+                    save_state(state_path, state)
                 command = step.command
                 start = retry_locked(log.stat).st_size if log.exists() else 0
                 status = executor(command, log, env, progress)
@@ -664,6 +778,13 @@ def run_steps(cfg, steps, state, env, executor=execute, emit=print):
         if step.done is not None and not step.done():
             raise BuildError(f"SCHRITT {index}/{total} {step.name} meldete Erfolg, aber sein Ergebnis fehlt "
                              f"oder ist unvollständig. Protokoll: {log}")
+        pending = state.pop("ee_pending", None) if reuse else None
+        if pending:
+            emit("EE-Phase: seal", flush=True)
+            try:
+                state["ee_pin"] = ee_reuse.seal(step.output, pending, renew=renew, jobs=cfg.jobs)
+            except ee_reuse.INVALID as exc:
+                emit(f"  Bau fertig, Wiederverwendung nicht bestätigt ({exc}).", flush=True)
         completed.append(step.name)
         save_state(state_path, state)
 
@@ -734,8 +855,7 @@ def build(cfg, resume, environment=developer_environment, executor=execute, emit
     emit("Vorab-Bauteile werden geprüft …", flush=True)
     cfg.manifest_sha256, cfg.recompiler_sha256, cfg.prebuilt_groups = retry_locked(verify_prebuilt, cfg.prebuilt)
     cfg.package_build_id = retry_locked(read_build_id, PROJECT, verify_files=True)
-    if cfg.package_build_id and cfg.grouped_ee != (PROJECT / GROUPED_TEST_MARKER).is_file():
-        raise BuildError("Dieser Bau muss den im Paket festgelegten Kompiliermodus verwenden.")
+    check_package_mode(cfg)
     if cfg.package_build_id and any(
         actual.resolve() != packaged.resolve()
         for actual, packaged in ((cfg.prebuilt, PROJECT / "prebuilt"), (cfg.host_source, DEFAULT_HOST_SOURCE),
@@ -769,6 +889,8 @@ def main(argv=None):
                         help="Versuch: EE-Quellen in Gruppen kompilieren. Beim Fortsetzen erneut angeben.")
     parser.add_argument("--pal-hud-anchors", action="store_true",
                         help="Die geprüften PAL-HUD-Anker für 16:9 einbauen. Beim Fortsetzen erneut angeben.")
+    parser.add_argument("--hot-ee", action="store_true",
+                        help="Optimierten Bau im Quellbaum aktivieren. Im Windows-Paket bereits aktiv.")
     parser.add_argument("--resume", action="store_true", help="Einen unterbrochenen Bau fortsetzen.")
     parser.add_argument("--fresh", action="store_true",
                         help="Einen vorhandenen Bau beiseitelegen (release-build.abgebrochen-N) und neu beginnen.")
@@ -776,14 +898,17 @@ def main(argv=None):
     parser.add_argument("--host-source", type=Path, default=DEFAULT_HOST_SOURCE, help=argparse.SUPPRESS)
     parser.add_argument("--ps2recomp", type=Path, default=DEFAULT_PS2RECOMP, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.hot_ee and (args.pal_hud_anchors or args.grouped_ee):
+        parser.error("--hot-ee ist mit --pal-hud-anchors und --grouped-ee nicht kombinierbar.")
     if args.resume and args.fresh:
         parser.error("--resume und --fresh schließen sich aus.")
     cfg = Config(iso=args.iso.resolve(), prebuilt=args.prebuilt.resolve(), jobs=args.jobs,
                  host_source=args.host_source.resolve(), ps2recomp=args.ps2recomp.resolve(), grouped_ee=args.grouped_ee,
-                 pal_hud_anchors=args.pal_hud_anchors)
+                 pal_hud_anchors=args.pal_hud_anchors, reuse_ee=not args.grouped_ee, hot_ee=args.hot_ee)
     try:
         if args.dry_run:
             cfg.package_build_id = read_build_id(PROJECT)
+            check_package_mode(cfg)
             return dry_run(cfg)
         return build(cfg, args.resume, fresh=args.fresh)
     except (BuildError, ValueError) as error:

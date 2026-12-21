@@ -1,0 +1,48 @@
+--- a/generated/ps2_vu0_hot_blocks.inc
++++ b/generated/ps2_vu0_hot_blocks.inc
+@@ -2 +2 @@
+-const auto tryVu0HotBlocks = [&]() -> bool {
++const auto tryVu0HotBlocks = [&](bool freshEntry) -> bool {
+@@ -8 +8 @@
+-        vuPipelineOccupancyEnabled() || m_state.cycles != m_cycle || pipelinesPending() ||
++        vuPipelineOccupancyEnabled() || m_state.cycles != m_cycle || (!freshEntry && pipelinesPending()) ||
+@@ -20,3 +20,6 @@
+-    for (const auto &lanes : m_vfReady) for (uint64_t ready : lanes) if (ready > m_cycle) return false;
+-    for (uint64_t ready : m_viReady) if (ready > m_cycle) return false;
+-    for (uint64_t ready : m_accReady) if (ready > m_cycle) return false;
++    if (!freshEntry)
++    {
++        for (const auto &lanes : m_vfReady) for (uint64_t ready : lanes) if (ready > m_cycle) return false;
++        for (uint64_t ready : m_viReady) if (ready > m_cycle) return false;
++        for (uint64_t ready : m_accReady) if (ready > m_cycle) return false;
++    }
+--- a/generated/ps2_vu0_matrix_whole.inc
++++ b/generated/ps2_vu0_matrix_whole.inc
+@@ -5 +5 @@
+-const auto tryVu0MatrixWhole = [&]() -> bool {
++const auto tryVu0MatrixWhole = [&](bool freshEntry) -> bool {
+@@ -25 +25 @@
+-        vuPipelineOccupancyEnabled() || m_state.cycles != m_cycle || pipelinesPending())
++        vuPipelineOccupancyEnabled() || m_state.cycles != m_cycle || (!freshEntry && pipelinesPending()))
+@@ -29,2 +29,7 @@
+-    for (const auto &lanes : m_vfReady)
+-        for (uint64_t ready : lanes)
++    if (!freshEntry)
++    {
++        for (const auto &lanes : m_vfReady)
++            for (uint64_t ready : lanes)
++                if (ready > m_cycle)
++                    return false;
++        for (uint64_t ready : m_viReady)
+@@ -33,6 +38,3 @@
+-    for (uint64_t ready : m_viReady)
+-        if (ready > m_cycle)
+-            return false;
+-    for (uint64_t ready : m_accReady)
+-        if (ready > m_cycle)
+-            return false;
++        for (uint64_t ready : m_accReady)
++            if (ready > m_cycle)
++                return false;
+@@ -39,0 +42 @@
++    }

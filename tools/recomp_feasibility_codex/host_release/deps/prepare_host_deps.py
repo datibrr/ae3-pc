@@ -1,4 +1,4 @@
-"""Offline: unpack the pinned Windows host dependencies from local archives (CLAUDE2, 03.12.2026).
+"""Offline: unpack the pinned Windows host dependencies from local archives.
 
   python -I -B prepare_host_deps.py --archives DIR --out NEW_DIR [--manifest deps_manifest.json]
 

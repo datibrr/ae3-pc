@@ -48,7 +48,7 @@
     "adapted/GSRenderer.cpp": "pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.cpp",
     "adapted/GSRasterizer.cpp": "pcsx2/pcsx2/GS/Renderers/SW/GSRasterizer.cpp"
   },
-  "patch_sha256": "bc82ac06e47610c776c4c70577ce761d3cd9c4629db793866467f0f0e9ffd422",
+  "patch_sha256": "a1de20ac869ae861a66ba6a6d6af89a4827b51d8bfebefb3c1d9e562a1c933bf",
   "patched_files": {
     "CMakeLists.txt": "0083b2033d808c15513445177d36fcbd960feba8fae5ff77a3a90049a50495bd",
     "adapted/GSFunctionMap.cpp": "afad35d8c6fd1b0154c179458b72fde8e32753f005349f92593da2bb3295b94a",
@@ -62,15 +62,17 @@
     "gs_helpers.cpp": "86c5c99b3818535320986813b7d568c359b9b82b7e90b6509b1917d39054463b",
     "gs_host.cpp": "276307ef7af24daab6ea0cbd9e4821725755e382364e2b92a3de8f2c09539d3a",
     "gs_module_api.h": "5eb876c06ee18c84e59c68a7df21a565ef2df219600eec3782cba6b309e5c85e",
-    "gs_module_v2.cpp": "2805d2a419714733d8a9e91960feab3c14a1b260ada49bde9c44d5411836be24",
+    "gs_module_v2.cpp": "1782646735c1c58c1a6ebec6c88e650300d056d94a6eaacf27297e90ac40d16c",
     "gs_vertex_init.cpp": "dc98601f8e616a6a7fc3a6445e558ba514386e6a654f3ca8ff6fc040aae1f957",
     "overlay/SaveState.h": "c33c6b8eb53b26e58bb2d163f9df7862e46ef9e747bc43d3ff66c021df0f569f",
     "overlay/gs/gs_privileged_snapshot.h": "622f6485901d0cf80b23af7d6576a31f8305bd73f6fe79ad65b6848349dcf723",
     "pcsx2/pcsx2/GS/GSClut.cpp": "82affdfe1387005412c074e412ac94f30ca8ee2f3a827e6638e04b986e381d53",
     "pcsx2/pcsx2/GS/GSClut.h": "787af76a2d877a48856e38fec15b4cef075c3724592802f18cf395315adf1937",
     "pcsx2/pcsx2/GS/GSLocalMemoryMultiISA.cpp": "e9374d01d4d8fe3fbd0b317686568e18646be323b396e45403e0798e75ae7c5b",
-    "pcsx2/pcsx2/GS/GSState.cpp": "fc4676e48189efa993a0d730fbab3e4d4bbe6443f72b559d3963a9261a8eb951",
+    "pcsx2/pcsx2/GS/GSState.cpp": "f13af8d66a592e2922bf7d3643e0f967bfe9881734a9aee6ea549425a78be6f5",
     "pcsx2/pcsx2/GS/Renderers/DX11/GSDevice11.h": "9448c44743376a30786221ce78bb59287a3dd9c659e3b52c495783efefc7ccea",
-    "pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp": "0072cbe3d7b041432017aeb5279be8195fc07fca2277c763d2c879b1d9ccde6b"
+    "pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp": "4fb872e198e9875854bf0540d35313dc00485b559c76863aac44eff0bb4e6243",
+    "pcsx2/pcsx2/GS/Renderers/HW/GSRendererHW.cpp": "c49f5ffaa2821e8662b11cb23b411dc1579db33421872c8eaaf687820869de0e",
+    "atlas_blocks.h": "2e7e3b00682ec6eeb0eb783dd650854e93cdc1953af0bde1db30e7b787b99686"
   }
 }

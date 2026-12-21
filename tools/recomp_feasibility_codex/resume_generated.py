@@ -5,12 +5,14 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 from tempfile import mkdtemp
 import time
 
 from compile_generated import (
-    NINJA, environment_script_text, log_tail, msvc_environment_command, parse_msvc_environment, sha, snapshot,
+    NINJA, environment_script_text, log_tail, msvc_environment_command,
+    parse_msvc_environment, sha, verification_snapshot, without_foreign_flags,
 )
 
 
@@ -21,13 +23,34 @@ class ResumeInputsChanged(ValueError):
     """The recorded objects have different source or compiler inputs."""
 
 
-def verify_inputs(out, report):
+def verify_include_tree(root, pins):
+    # Even an extensionless file such as "array" can hide a standard header.
+    pending = [root]
+    while pending:
+        path = pending.pop()
+        info = path.lstat()
+        if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ResumeInputsChanged("Linked include path. Start a new build.")
+        if stat.S_ISDIR(info.st_mode):
+            pending.extend(path.iterdir())
+        elif not stat.S_ISREG(info.st_mode) or str(path) not in pins:
+            raise ResumeInputsChanged("Unexpected compiler input. Start a new build.")
+
+
+def verify_inputs(out, report, jobs=None):
     harness = Path(__file__).with_name("compile_generated.py").resolve()
     overlay = Path(report["runtime_macros"]) if report["runtime_macros"] else None
-    sources, inputs = snapshot(Path(report["generated"]), Path(report["upstream"]),
-                               harness, harness.with_suffix(".cmake"), overlay)
+    sources, inputs = verification_snapshot(
+        Path(report["generated"]), Path(report["upstream"]), harness, harness.with_suffix(".cmake"), overlay,
+        jobs=report.get("parallel", 1) if jobs is None else jobs)
     if sources != report["sources_before"] or inputs != report["inputs_before"]:
         raise ResumeInputsChanged("The generated sources or compiler headers changed. Start a new build.")
+    verify_include_tree(Path(report["generated"]), inputs)
+    for folder in (out / "runtime_include", out / "headers"):
+        if folder.exists():
+            verify_include_tree(folder, report["control_inputs"])
+    if str(NINJA) not in report["toolchain_inputs_before"]:
+        raise ResumeInputsChanged("Missing Ninja fingerprint. Start a new build.")
     for key in ("control_inputs", "toolchain_inputs_before"):
         pins = report[key]
         if not pins or any(sha(Path(path)) != digest for path, digest in pins.items()):
@@ -53,13 +76,13 @@ def compiler_environment(out, report):
     expected = text.replace("\n", "\r\n").encode("ascii")
     if script.read_bytes() != expected:
         raise ValueError("The prepared x64 environment command differs.")
-    setup = os.environ.copy()
+    setup = without_foreign_flags(os.environ)
     setup.pop("VSCMD_DEBUG", None)
     setup["VSCMD_SKIP_SENDTELEMETRY"] = "1"
     run = subprocess.run(msvc_environment_command(), cwd=out, env=setup, capture_output=True, check=False)
     if run.returncode:
         raise ValueError(f"MSVC environment exited with status {run.returncode}.")
-    env = parse_msvc_environment(run.stdout)
+    env = without_foreign_flags(parse_msvc_environment(run.stdout))
     compiler = shutil.which("cl.exe", path=env.get("PATH", ""))
     paths = report["compiler_sdk_paths"]
     if (env.get("VSCMD_ARG_TGT_ARCH") != "x64" or not compiler
@@ -71,7 +94,7 @@ def compiler_environment(out, report):
     return env
 
 
-def resume(out, run):
+def resume(out, run, jobs=None):
     report_path = out / "report.json"
     original = report_path.read_bytes()
     report = json.loads(original)
@@ -86,13 +109,19 @@ def resume(out, run):
     else:
         build = [str(cmake), "--build", str(out / "build"), "--target", "ae3_generated",
                  "--parallel", str(report["parallel"]), "--", "-k", "1"]
-    if (report["parallel"] not in range(1, 33) or report["commands"][1] != build
+    if (type(report["parallel"]) is not int or report["parallel"] not in range(1, 33)
+            or report["commands"][1] != build
             or str(cmake) not in report["toolchain_inputs_before"]):
         raise ValueError("The object build command differs from its original configuration.")
     if any(error["stage"] != "compile" for error in report.get("errors", ())):
         raise ValueError("The original build has an unresolved preparation or verification error.")
+    if jobs is not None:
+        if type(jobs) is not int or jobs not in range(1, 33) or report.get("grouped_ninja"):
+            raise ValueError("A job override requires a regular Ninja build and 1 to 32 jobs.")
+        # Change only this invocation, after validating the original sealed command.
+        build[build.index("--parallel") + 1] = str(jobs)
     try:
-        verify_inputs(out, report)
+        verify_inputs(out, report, jobs)
     except ResumeInputsChanged as error:
         if not run:
             raise
@@ -116,7 +145,7 @@ def resume(out, run):
             print(log_tail(log))
             # Keep the rebuild signal exclusive to the pre-build validation.
             return 1 if result["exit_code"] == RESUME_REBUILD_REQUIRED else result["exit_code"]
-        verify_inputs(out, report)
+        verify_inputs(out, report, jobs)
         if not report["complete"] or not report["compiled"]:
             if report_path.read_bytes() != original:
                 raise ValueError("The original report changed during this attempt.")
@@ -146,9 +175,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="Existing compile_generated.py output directory")
     parser.add_argument("--run", action="store_true", help="Continue the validated build. By default verify only.")
+    parser.add_argument("--jobs", type=int, choices=range(1, 33), metavar="1-32",
+                        help="Override the job count for this regular Ninja invocation only.")
     args = parser.parse_args()
     try:
-        return resume(args.out.resolve(), args.run)
+        return resume(args.out.resolve(), args.run, args.jobs)
     except (OSError, KeyError, ValueError, IndexError) as error:
         parser.exit(2, f"{error}\n")
 

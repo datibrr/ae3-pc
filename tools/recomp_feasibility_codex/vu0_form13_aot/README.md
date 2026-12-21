@@ -1,10 +1,8 @@
 # VU0-Formblock 0x88/0xcd0
 
-Portable Fassung von CLAUDE1s Form13-Generator (Original 539cc3c, unverändert in
-`vu1_timing_replay_claude1/`). Sie reproduziert exakt die nativ geprüfte Core-,
-Include- und Patchfassung. Eingaben werden ausdrücklich übergeben: der AOT2-Core
-(Ausgabe des portablen `vu0_matrix_aot/make_vu0_matrix_aot2.py`) und ein eigenes
-lokales 4096-Byte-VU0-Codeimage.
+Der Form13-Generator prüft seine Eingaben vor der Ausgabe. Er benötigt den AOT2-Core
+aus [dem Matrixgenerator](../vu0_matrix_aot/make_vu0_matrix_aot2.py) und ein
+lokal erzeugtes VU0-Codeimage mit 4096 Bytes.
 
 ```powershell
 python tools/recomp_feasibility_codex/vu0_form13_aot/make_vu0_form13_aot.py `
@@ -37,37 +35,12 @@ und den privaten Diagnosezähler `form13AotHits`. Sie ändert weder VU1-Adapter
 noch Runtime, öffentliche Header, Engine11-Konfiguration, EE-Planung oder
 Gerätetakt.
 
-## Belege (lokal, Hashes in `manifest.json`)
-
-- **Quellreview:** CODEX, unabhängig grün.
-- **Natives Gate:** Ein Compilerlauf des Cores (98e67eea…). Die zwölf echten
-  Matrixfälle bleiben bytegleich, mit `matrixAotHits` 1 und `form13AotHits` 0.
-  Die 26 Form13-Läufe aus 14 synthetischen Fixtures haben eine bytegleiche
-  vollständige Beobachtung und 4096 Daten:
-  - pos acc0/acc15: Treffer;
-  - Budget 15: Treffer;
-  - Budget 14: abgelehnt;
-  - E255: Treffer;
-  - fwd_88: Matrixblock, dann 0x88 ohne Reset;
-  - dirtyVF0: nicht laufzeiterreichbar.
-
-  Die Fixtures sind echte Start-0-Vorzustände, nur bei 0x88/0xcd0 neu gestartet.
-  Echte beobachtete 0x88/0xcd0-Eintritte gibt es nicht.
-- **Owner-Regression:** 35 Prefix, 8 echte VU1-Aufrufe, 14 Memory je Core,
-  23 Lifecycle und 9 Fremdschreibprüfungen, alle grün.
-- **Komponententempo:** Warmes ABBA nur über `execute()`, exklusiv gemessen,
-  ergibt 2,00×/2,05× bei 100-ns-Uhrauflösung. Keine Bild- oder Häufigkeitsaussage.
-- **Portable Prüfung:** Die Quellreproduktion ist bytegleich zu Core, Include
-  und Patch. Ein geänderter Core, ein geändertes Image und ein vorhandener
-  Ausgabeordner werden abgelehnt, ohne dass ein Ausgabeordner entsteht.
-
-Codebytes, erzeugte Quellen, Objekte und Programme bleiben lokal und unversioniert.
 Kurzer und voller Live-RAM-Gate sind nicht Teil dieses Pakets.
 
 ## Berechnung bei normalen Größenordnungen
 
 [`normal_vector_arithmetic.patch`](normal_vector_arithmetic.patch) setzt
-auf `form13_simd.cpp` aus dem nativ geprüften SIMD-Paket von Claude auf.
+auf der geprüften SIMD-Datei `form13_simd.cpp` auf.
 Die Eingabedatei hat SHA-256
 `ef205c31dd5c4a34a30f94e82eff1ebd0d6d4b92516d97ab71015a66332a494a`.
 Die Ausgabe mit LF hat SHA-256
@@ -80,14 +53,6 @@ nichtnullige Summen und größte Produkte im normalen binary32-Bereich.
 Die getrennten Multiplikationen und Additionen laufen mit bestehender
 Rundung zur Null und `/fp:strict`. MAC, STATUS und der letzte ACC-Wert
 folgen der bisherigen Schrittfolge. Andere Eingaben behalten denselben
-binary64-Körper. Der Aufrufer verbucht weiterhin 15 Gastzyklen.
-
-Die zwei Millionen synthetischen Fälle, 61.164 gespeicherten Spielaufnahmen
-und 38 vollständigen VU0-Endpunkte stimmen. Der native ABBA mit dem
-Core des aktuellen Spiel-Links ergibt bei `0088` und `0cd0` jeweils
-300 auf 200 ns pro Aufruf bei 100-ns-Uhrauflösung. Belege im Codex-Worktree
-unter `local/tmp/vu0_form13_avx2_20261122/{normalonly1,full2}`.
-
 ## Schneller Einstieg nach einem VU0-Reset
 
 `extract_vu0_code.py` liest aus der eigenen entpackten Europa-Datei
@@ -105,26 +70,14 @@ Extraktion, die geprüfte Erzeugung und die Patches des Includes aus.
 python -B tools/recomp_feasibility_codex/vu0_form13_aot/generate_clean_form13.py --elf $elf --out local/tmp/form13_neu
 ```
 
-Die Standardausgabe entspricht dem geprüften Form13-Titelvergleich.
-Seine Core-Hälfte von `runtime_form13_clean_entry.patch` wird beim
-Core-Bau separat angewendet. Für das Include der aktuellen
-Windows-Vorschau `--variant simd` angeben.
-
-Auf das erzeugte Include folgen die Patches
-`runtime_bundle_codex/ps2_vu0_form13.inc.patch`,
-`render_delivery_codex/ps2_vu0_form13.inc.patch` und
-`form13_simd_overlay.patch` in dieser Reihenfolge. Der separate Kontroll-Core
-stammt aus `local/tmp/gs_overlap_runtime_bundle1/arena_25b0_switch1/core/`.
-`runtime_form13_clean_entry.patch` wird anschließend auf Core und Include
-gemeinsam angewendet. Die Quell- und Patch-Hashes stehen in
-`runtime_form13_pins.json`. Für bytegenaue LF-Quellen den Patch mit
-`git -c core.autocrlf=false -c core.eol=lf apply --no-index` im lokalen
-Arbeitsverzeichnis anwenden.
+Der direkte Aufruf verwendet standardmäßig `clean-entry`. Beim Windows-Bau
+wählt `prepare_vu0.py` anhand der Prüfsumme des Cores zwischen `clean-entry`
+und `simd`. Die Reihenfolge der Patches und die Eingabeprüfungen stehen in
+[generate_clean_form13.py](generate_clean_form13.py) und
+[prepare_vu0.py](../host_release/prepare_vu0.py). Die zugehörigen
+Prüfsummen stehen in [runtime_form13_pins.json](runtime_form13_pins.json).
 
 Ein einzelner direkter Aufruf an PC 0x88 oder 0xcd0 kann nach dem Reset die
 erneute Pipelineprüfung überspringen. Fortsetzungen und spätere
 Eintrittsversuche prüfen den aktuellen Pipelinezustand. Die Form13-Rechnung
-und Gastzyklen bleiben gleich. Die beiden Kontroll- und Testläufe bis Feld
-7600 halten je 37 exakte Prüfdateien und 6.812 DMA1-Aufträge. Die lokalen
-Quell- und Laufbelege stehen unter
-`local/tmp/title_audio_next1/{form13_portable1/validation_local,title_form13_only1/full_m0_worker1}`.
+und Gastzyklen bleiben gleich.

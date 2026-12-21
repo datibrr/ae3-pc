@@ -1433,15 +1433,18 @@ void VU1Interpreter::queueFmacFlags(uint32_t mac, uint32_t status, uint32_t extr
         return;
     }
 
-    *entry = {};
-    entry->valid = true;
-    entry->issueCycle = m_cycle;
-    entry->readyCycle = m_cycle + kFmacLatency;
+    const uint64_t issue = m_cycle;
+    entry->readyCycle = issue + kFmacLatency;
+    entry->issueCycle = issue;
     entry->mac = mac;
     entry->status = status;
     entry->extraSticky = extraSticky;
+    entry->clip = 0;
+    entry->valid = true;
     entry->writesMac = true;
     entry->writesStatus = true;
+    entry->writesSticky = false;
+    entry->writesClip = false;
 }
 
 void VU1Interpreter::applyFmacDest(float *dst, float *result, uint8_t dest)
@@ -2711,7 +2714,7 @@ VU1Interpreter::StopReason VU1Interpreter::execute(uint8_t *vuCode, uint32_t cod
     m_state.vf[0][1] = 0.0f;
     m_state.vf[0][2] = 0.0f;
     m_state.vf[0][3] = 1.0f;
-    if (m_unit == Unit::VU0 && (m_state.pc == 0x88u || m_state.pc == 0xcd0u))
+    if (m_unit == Unit::VU0)
         freshVu0Scheduler = this;
     return run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
 }
@@ -2738,6 +2741,7 @@ VU1Interpreter::StopReason VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSiz
                          GS &gs, PS2Memory *memory, uint32_t maxCycles)
 {
     const bool freshScheduler = m_unit == Unit::VU0 && freshVu0Scheduler == this;
+    const uint32_t entryPc = m_state.pc;
     if (freshScheduler)
         freshVu0Scheduler = nullptr;
     const bool idlePrefix = m_unit == Unit::VU1 && research_vu_idle_prefix::owner == this;
@@ -2897,6 +2901,7 @@ VU1Interpreter::StopReason VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSiz
 #include "ps2_vu1_microvu_adapter_play.inc"
     }
 #include "ps2_vu0_matrix_whole.inc"
+    bool firstVu0PairAfterReset = freshScheduler;
     const auto runPairs = [&](const auto &tryVu1Block)
     {
         while (m_cycle < budgetEnd && !m_stopRequested && !m_programEnded)
@@ -2995,6 +3000,10 @@ VU1Interpreter::StopReason VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSiz
                 break;
             }
 
+            // execute() reset the scheduler. No instruction has issued on this first pair.
+            const bool freshVu0Entry = firstVu0PairAfterReset && m_state.pc == entryPc;
+            firstVu0PairAfterReset = false;
+
             if (tryVu1Block())
                 continue;
 
@@ -3006,7 +3015,7 @@ VU1Interpreter::StopReason VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSiz
             // Form13 installs its own MXCSR policy. The fallback still needs the CRT guard.
             if (deferForm13Rounding && !roundingMode)
                 roundingMode.emplace();
-            if (m_unit == Unit::VU0 && m_state.pc == 0u && tryVu0MatrixWhole())
+            if (m_unit == Unit::VU0 && m_state.pc == 0u && tryVu0MatrixWhole(freshVu0Entry))
             {
                 programEnded = true; // E pair and delay slot are part of the block
                 break;
@@ -3015,7 +3024,7 @@ VU1Interpreter::StopReason VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSiz
                 ps2x::research::vu0::hotblocks::enabled())
             {
 #include "ps2_vu0_hot_blocks.inc"
-                if (tryVu0HotBlocks()) break;
+                if (tryVu0HotBlocks(freshVu0Entry)) break;
             }
             const DecodedInstructionPair decoded = getDecodedInstructionPairForPc(vuCode, codeSize, memory, m_state.pc);
             if (decoded.upperUsage.reserved || decoded.lowerUsage.reserved)

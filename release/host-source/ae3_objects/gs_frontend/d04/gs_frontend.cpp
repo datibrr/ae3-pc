@@ -30,6 +30,60 @@
 #include <optional>
 #include <stdexcept>
 
+#include <mutex>
+#include <vector>
+
+namespace presentation_storage
+{
+    namespace
+    {
+        std::mutex spareMutex;
+        std::vector<uint8_t> newest, older;
+        constexpr size_t maximumRetained = 16u * 1024u * 1024u;
+    }
+
+    bool enabled() noexcept
+    {
+        static const bool active = [] {
+            const char *value = std::getenv("AE3_RESEARCH_PRESENTATION_STORAGE");
+            return value && std::strcmp(value, "1") == 0;
+        }();
+        return active;
+    }
+
+    void acquire(std::vector<uint8_t> &pixels, size_t bytes)
+    {
+        if (enabled() && pixels.capacity() == 0u && bytes && bytes <= maximumRetained)
+        {
+            const std::lock_guard lock(spareMutex);
+            // The pipelined reader overwrites every packed row before publication.
+            if (newest.size() == bytes)
+            {
+                pixels.swap(newest);
+                newest.swap(older);
+                return;
+            }
+            if (older.size() == bytes)
+            {
+                pixels.swap(older);
+                return;
+            }
+        }
+        pixels.resize(bytes);
+    }
+
+    void retire(std::vector<uint8_t> &pixels)
+    {
+        if (pixels.empty() || pixels.capacity() > maximumRetained)
+            return;
+        // A worker can take its next vector before or after this return.
+        // Destroy any displaced vector in the caller, outside both locks.
+        const std::lock_guard lock(spareMutex);
+        older.swap(newest);
+        newest.swap(pixels);
+    }
+}
+
 bool ps2xD1PrefixOwnsCurrentGsPacket() noexcept;
 bool ps2xGifArbiterDispatchesPath2() noexcept;
 
@@ -708,8 +762,11 @@ void GS::latchHostPresentationFrame()
     const uint32_t width = frame.width;
     const uint32_t height = frame.height;
     const bool usedPreferred = frame.usedPreferred;
+    std::vector<uint8_t> retired;
     {
         std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
+        if (presentation_storage::enabled())
+            retired.swap(m_hostPresentationFrame);
         m_hostPresentationFrame = std::move(frame.pixels);
         m_hostPresentationWidth = width;
         m_hostPresentationHeight = height;
@@ -729,6 +786,8 @@ void GS::latchHostPresentationFrame()
                                             sourceFbp, usedPreferred, hasFrame);
         gs_pixel_witness::rememberLatched(this, completedRequest, width, height, displayFbp, sourceFbp, usedPreferred, hasFrame);
     }
+
+    presentation_storage::retire(retired);
 
     if (hasFrame && !completedStamp)
     {

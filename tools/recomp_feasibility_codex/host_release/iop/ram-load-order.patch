@@ -1,0 +1,77 @@
+--- a/ps2xIOP/src/emulator/core/iop_memory.cpp
++++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
+@@ -152,6 +152,9 @@
+     uint8_t IopMemory::read8(uint32_t address) const
+     {
+         const uint32_t phys = physicalAddress(address);
++        if (phys < RamSize)
++            return m_ram[phys];
++
+         if ((phys < 0x1F80155Cu && static_cast<uint64_t>(phys) + 1u > 0x1F801540u))
+             throw research::UnimplementedService("SIO2 DMA: unsupported register width/alignment");
+         if (overlapsBusConfiguration(phys, 1u))
+@@ -173,8 +176,6 @@
+                 throw research::UnimplementedService("CDVD L1: missing device owner");
+             return m_cdvdDevice->readRegister8(phys);
+         }
+-        if (phys < RamSize)
+-            return m_ram[phys];
+         if (phys >= ScratchBase && phys < ScratchBase + ScratchSize)
+             return m_scratch[phys - ScratchBase];
+         const uint32_t value = readHardware32(phys & ~3u);
+@@ -184,6 +185,13 @@
+     uint16_t IopMemory::read16(uint32_t address) const
+     {
+         const uint32_t phys = physicalAddress(address);
++        if (phys + 1u < RamSize)
++        {
++            uint16_t value;
++            std::memcpy(&value, m_ram.data() + phys, sizeof(value));
++            return value;
++        }
++
+         if ((phys < 0x1F80155Cu && static_cast<uint64_t>(phys) + 2u > 0x1F801540u))
+             throw research::UnimplementedService("SIO2 DMA: unsupported register width/alignment");
+         if (overlapsBusConfiguration(phys, 2u))
+@@ -207,18 +215,19 @@
+             throw research::UnimplementedService("SIF SMFLAG: unsupported IOP access width or alignment");
+         if (isCdvdRegister(phys, 2u))
+             throw research::UnimplementedService("CDVD L1: unsupported access width");
+-        if (phys + 1u < RamSize)
+-        {
+-            uint16_t value;
++        return static_cast<uint16_t>(read8(address) | (static_cast<uint16_t>(read8(address + 1u)) << 8u));
++    }
++
++    uint32_t IopMemory::read32(uint32_t address) const
++    {
++        const uint32_t phys = physicalAddress(address);
++        if ((phys & 3u) == 0u && phys + 3u < RamSize)
++        {
++            uint32_t value;
+             std::memcpy(&value, m_ram.data() + phys, sizeof(value));
+             return value;
+         }
+-        return static_cast<uint16_t>(read8(address) | (static_cast<uint16_t>(read8(address + 1u)) << 8u));
+-    }
+-
+-    uint32_t IopMemory::read32(uint32_t address) const
+-    {
+-        const uint32_t phys = physicalAddress(address);
++
+         if ((phys < 0x1F80155Cu && static_cast<uint64_t>(phys) + 4u > 0x1F801540u) && !isSio2DmaRegister(phys))
+             throw research::UnimplementedService("SIO2 DMA: unsupported register width/alignment");
+         if (overlapsBusConfiguration(phys, 4u) && (phys & 3u) != 0u)
+@@ -236,12 +245,6 @@
+             throw research::UnimplementedService("SIF SMFLAG: unsupported IOP access width or alignment");
+         if (isCdvdRegister(phys, 4u))
+             throw research::UnimplementedService("CDVD L1: unsupported access width");
+-        if ((phys & 3u) == 0u && phys + 3u < RamSize)
+-        {
+-            uint32_t value;
+-            std::memcpy(&value, m_ram.data() + phys, sizeof(value));
+-            return value;
+-        }
+         if ((phys & 3u) == 0u && phys >= ScratchBase && phys + 3u < ScratchBase + ScratchSize)
+         {
+             uint32_t value;

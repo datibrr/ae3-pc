@@ -222,9 +222,7 @@ __declspec(noinline) static void recordG4Observation(const void *owner, const ch
 }
 #endif
 
-void ps2xResearchG4Observe(const void *owner, const char *event,
-                         uint64_t a, uint64_t b, uint64_t c, uint64_t d,
-                         const uint8_t *bytes, uint32_t size) noexcept
+bool ps2xResearchG4Enabled() noexcept
 {
 #if defined(PS2X_RESEARCH_PRIVATE_IO) && PS2X_RESEARCH_PRIVATE_IO
     static const bool enabled = []()
@@ -232,7 +230,18 @@ void ps2xResearchG4Observe(const void *owner, const char *event,
         const char *value = std::getenv("PS2X_RESEARCH_G4_TRACE");
         return value && std::strcmp(value, "1") == 0;
     }();
-    if (enabled && owner)
+    return enabled;
+#else
+    return false;
+#endif
+}
+
+void ps2xResearchG4Observe(const void *owner, const char *event,
+                         uint64_t a, uint64_t b, uint64_t c, uint64_t d,
+                         const uint8_t *bytes, uint32_t size) noexcept
+{
+#if defined(PS2X_RESEARCH_PRIVATE_IO) && PS2X_RESEARCH_PRIVATE_IO
+    if (ps2xResearchG4Enabled() && owner)
         recordG4Observation(owner, event, a, b, c, d, bytes, size);
 #else
     (void)owner; (void)event; (void)a; (void)b; (void)c; (void)d; (void)bytes; (void)size;
@@ -4882,6 +4891,18 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
     ctx->pc = targetPc;
     const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
 
+    // Only the table bounds and the slot address are invariant across
+    // a checkpoint. Function replacement and missing targets stay observable.
+    const RecompiledFunction *ordinarySlot = nullptr;
+    uint32_t slot = 0u;
+    if (isCall && targetPc < 0x80000000u && generatedFunctionTableSlot(targetPc, slot))
+    {
+        ordinarySlot = &g_ps2RecompiledFunctionTable[slot];
+#if defined(_M_X64)
+        _mm_prefetch(reinterpret_cast<const char *>(ordinarySlot), _MM_HINT_T0);
+#endif
+    }
+
     // Original startup JAL after its delay slot, before a possible safe-point yield.
     if (kind == GuestBranchKind::DirectCall && sourcePc == 0x10036cu &&
         targetPc == 0x1037e8u && fallthroughPc == 0x100374u &&
@@ -4986,7 +5007,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
     }
 
     // One exact resolution serves both the presence check and the call target.
-    RecompiledFunction targetFn = resolveExactFunction(*this, targetPc);
+    RecompiledFunction targetFn = ordinarySlot ? *ordinarySlot : resolveExactFunction(*this, targetPc);
     if (targetFn == nullptr &&
             !ae3::research::tryWarmMissingEntry(*this, rdram, ctx, targetPc, sourcePc, kind, debugName))
     {
@@ -6080,82 +6101,85 @@ bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
         ctx->pc == 0x10384cu && ctx->branch_pc == 0x103968u &&
         !ctx->in_delay_slot)
     {
-        const bool loopPlayerCapture = m_researchTempoSession && m_researchTempoSession->loopPlayersEnabled;
-        if (loopPlayerCapture)
-        {
-            // Exact existing EU back edge, on the EE executor before a yield.
-            // Bounds/type guards are shared with the existing VBlank tape.
-            const auto sample = readAe3PlayerSample(m_memory.getRDRAM());
-            const ae3::research::TempoPlayerRecord player{m_eeScheduler->currentVSyncTick(), {
-                sample[PlayerKnown], sample[PlayerGuard], sample[PlayerArea0], sample[PlayerArea1], sample[PlayerDisabled47d],
-                sample[PlayerX], sample[PlayerY], sample[PlayerZ], sample[PlayerW]}};
-            m_researchTempoSession->appendLoopPlayer(player, m_eeScheduler->currentCycle());
-        }
-        else
-            std::fprintf(stderr, "[ae3-loop-complete] thread=%d sp=%08x edge=103968->10384c\n",
-                         m_eeScheduler->currentThreadId(),
-                         static_cast<unsigned>(GPR_U32(ctx, 29)));
-        ps2xResearchG4Observe(&m_memory, "trace_loop_completed",
-                             m_eeScheduler->currentThreadId(), GPR_U32(ctx, 29),
-                             0u, 0u, nullptr, 0u);
-
-        Ae3TitleDiagnostic &diagnostic = ae3TitleDiagnostic;
-        if (diagnostic.armed && !diagnostic.reported && diagnostic.runtime == this &&
-            diagnostic.context == ctx && diagnostic.rdram == m_memory.getRDRAM() &&
-            diagnostic.threadId == m_eeScheduler->currentThreadId() &&
-            diagnostic.loopSp == GPR_U32(ctx, 29))
-        {
-            const Ae3TitleSample sample = readAe3TitleSample(diagnostic.rdram);
-            if (!sample.valid || sample.title)
+        const auto observeLoop = [this, ctx]() {
+            const bool loopPlayerCapture = m_researchTempoSession && m_researchTempoSession->loopPlayersEnabled;
+            if (loopPlayerCapture)
             {
-                if (!sample.valid)
-                    diagnostic.armed = false; // Invalid is not false; disarm this boot.
-                else
-                    diagnostic.reported = true;
-                std::fprintf(stderr,
-                             "[ae3-title-sample] phase=loop boot=%llu runtime=%p context=%p thread=%d "
-                             "sp=%08x edge=103968->10384c value=%s lifecycle=%08x "
-                             "scene=%08x vtable=%08x init=%02x\n",
-                             static_cast<unsigned long long>(diagnostic.boot),
-                             static_cast<void *>(this), static_cast<void *>(ctx), diagnostic.threadId,
-                             static_cast<unsigned>(GPR_U32(ctx, 29)),
-                             sample.valid ? "true" : "invalid",
-                             static_cast<unsigned>(sample.lifecycle), static_cast<unsigned>(sample.scene),
-                             static_cast<unsigned>(sample.vtable), static_cast<unsigned>(sample.initialized));
+                // Exact existing EU back edge, on the EE executor before a yield.
+                // Bounds/type guards are shared with the existing VBlank tape.
+                const auto sample = readAe3PlayerSample(m_memory.getRDRAM());
+                const ae3::research::TempoPlayerRecord player{m_eeScheduler->currentVSyncTick(), {
+                    sample[PlayerKnown], sample[PlayerGuard], sample[PlayerArea0], sample[PlayerArea1], sample[PlayerDisabled47d],
+                    sample[PlayerX], sample[PlayerY], sample[PlayerZ], sample[PlayerW]}};
+                m_researchTempoSession->appendLoopPlayer(player, m_eeScheduler->currentCycle());
             }
-        }
-        if (ae3MenuTraceEnabled() && diagnostic.boot != 0u &&
-            diagnostic.runtime == this && diagnostic.context == ctx &&
-            diagnostic.rdram == m_memory.getRDRAM() &&
-            diagnostic.threadId == m_eeScheduler->currentThreadId() &&
-            diagnostic.loopSp == GPR_U32(ctx, 29))
-        {
-            observeAe3MenuChanges(diagnostic.rdram, this, ctx, diagnostic.boot,
-                                 diagnostic.threadId, diagnostic.loopSp,
-                                 m_eeScheduler->currentVSyncTick());
-        }
-        if (ae3AchievementsEnabled() && diagnostic.boot != 0u &&
-            diagnostic.runtime == this && diagnostic.context == ctx &&
-            diagnostic.rdram == m_memory.getRDRAM() &&
-            diagnostic.threadId == m_eeScheduler->currentThreadId() &&
-            diagnostic.loopSp == GPR_U32(ctx, 29))
-        {
-            const auto state = readAe3PlayerSample(diagnostic.rdram);
-            const bool playable = state[PlayerKnown] != 0;
-            // MenuKnown bit 6 requires the PAL GameTitle load dialog and a valid save owner.
-            const bool loadMenu = !playable && (readAe3MenuSample(diagnostic.rdram)[MenuKnown] & 0x40u);
-            ae3AchievementFrame(diagnostic.rdram, playable, loadMenu);
-        }
-        if (ae3PlayerTraceEnabled() && diagnostic.boot != 0u &&
-            diagnostic.runtime == this && diagnostic.context == ctx &&
-            diagnostic.rdram == m_memory.getRDRAM() &&
-            diagnostic.threadId == m_eeScheduler->currentThreadId() &&
-            diagnostic.loopSp == GPR_U32(ctx, 29))
-        {
-            observeAe3PlayerChanges(diagnostic.rdram, this, ctx, diagnostic.boot,
-                                   diagnostic.threadId, diagnostic.loopSp,
-                                   m_eeScheduler->currentVSyncTick());
-        }
+            else
+                std::fprintf(stderr, "[ae3-loop-complete] thread=%d sp=%08x edge=103968->10384c\n",
+                             m_eeScheduler->currentThreadId(),
+                             static_cast<unsigned>(GPR_U32(ctx, 29)));
+            ps2xResearchG4Observe(&m_memory, "trace_loop_completed",
+                                 m_eeScheduler->currentThreadId(), GPR_U32(ctx, 29),
+                                 0u, 0u, nullptr, 0u);
+
+            Ae3TitleDiagnostic &diagnostic = ae3TitleDiagnostic;
+            if (diagnostic.armed && !diagnostic.reported && diagnostic.runtime == this &&
+                diagnostic.context == ctx && diagnostic.rdram == m_memory.getRDRAM() &&
+                diagnostic.threadId == m_eeScheduler->currentThreadId() &&
+                diagnostic.loopSp == GPR_U32(ctx, 29))
+            {
+                const Ae3TitleSample sample = readAe3TitleSample(diagnostic.rdram);
+                if (!sample.valid || sample.title)
+                {
+                    if (!sample.valid)
+                        diagnostic.armed = false; // Invalid is not false; disarm this boot.
+                    else
+                        diagnostic.reported = true;
+                    std::fprintf(stderr,
+                                 "[ae3-title-sample] phase=loop boot=%llu runtime=%p context=%p thread=%d "
+                                 "sp=%08x edge=103968->10384c value=%s lifecycle=%08x "
+                                 "scene=%08x vtable=%08x init=%02x\n",
+                                 static_cast<unsigned long long>(diagnostic.boot),
+                                 static_cast<void *>(this), static_cast<void *>(ctx), diagnostic.threadId,
+                                 static_cast<unsigned>(GPR_U32(ctx, 29)),
+                                 sample.valid ? "true" : "invalid",
+                                 static_cast<unsigned>(sample.lifecycle), static_cast<unsigned>(sample.scene),
+                                 static_cast<unsigned>(sample.vtable), static_cast<unsigned>(sample.initialized));
+                }
+            }
+            if (ae3MenuTraceEnabled() && diagnostic.boot != 0u &&
+                diagnostic.runtime == this && diagnostic.context == ctx &&
+                diagnostic.rdram == m_memory.getRDRAM() &&
+                diagnostic.threadId == m_eeScheduler->currentThreadId() &&
+                diagnostic.loopSp == GPR_U32(ctx, 29))
+            {
+                observeAe3MenuChanges(diagnostic.rdram, this, ctx, diagnostic.boot,
+                                     diagnostic.threadId, diagnostic.loopSp,
+                                     m_eeScheduler->currentVSyncTick());
+            }
+            if (ae3AchievementsEnabled() && diagnostic.boot != 0u &&
+                diagnostic.runtime == this && diagnostic.context == ctx &&
+                diagnostic.rdram == m_memory.getRDRAM() &&
+                diagnostic.threadId == m_eeScheduler->currentThreadId() &&
+                diagnostic.loopSp == GPR_U32(ctx, 29))
+            {
+                const auto state = readAe3PlayerSample(diagnostic.rdram);
+                const bool playable = state[PlayerKnown] != 0;
+                // MenuKnown bit 6 requires the PAL GameTitle load dialog and a valid save owner.
+                const bool loadMenu = !playable && (readAe3MenuSample(diagnostic.rdram)[MenuKnown] & 0x40u);
+                ae3AchievementFrame(diagnostic.rdram, playable, loadMenu);
+            }
+            if (ae3PlayerTraceEnabled() && diagnostic.boot != 0u &&
+                diagnostic.runtime == this && diagnostic.context == ctx &&
+                diagnostic.rdram == m_memory.getRDRAM() &&
+                diagnostic.threadId == m_eeScheduler->currentThreadId() &&
+                diagnostic.loopSp == GPR_U32(ctx, 29))
+            {
+                observeAe3PlayerChanges(diagnostic.rdram, this, ctx, diagnostic.boot,
+                                       diagnostic.threadId, diagnostic.loopSp,
+                                       m_eeScheduler->currentVSyncTick());
+            }
+        };
+        observeLoop();
     }
     const bool due = m_eeScheduler->checkpointDue(cycles);
     if (due)
@@ -7254,6 +7278,90 @@ static bool eeMulOneUlpLow(u32 fs, u32 ft)
 	return (prod >> k) != (eeMulArray(a, b) >> k);
 }
 
+// MUL.S and MULA.S do not consume the unrounded product. A normal EE
+// significand has 24 bits, so its exact product occupies at most 48 bits.
+// Keep the original Booth correction and the sticky bits of FCR31.
+static u32 eeMulSingle(u32 fs, u32 ft, u32& fcr31)
+{
+    const u32 sign = (fs ^ ft) & 0x80000000u;
+    const u32 es = (fs >> 23) & 255u;
+    const u32 et = (ft >> 23) & 255u;
+    fcr31 &= ~0x0000C000u;
+    if (es == 0u || et == 0u)
+        return sign;
+
+    const u32 a = 0x800000u | (fs & 0x7FFFFFu);
+    const u32 b = 0x800000u | (ft & 0x7FFFFFu);
+    const u64 product = static_cast<u64>(a) * b;
+    const u32 high = static_cast<u32>(product >> 47);
+    const u32 shift = 23u + high;
+    const s32 exponent = static_cast<s32>(es + et + high) - 127;
+    if (exponent <= 0)
+    {
+        fcr31 |= 0x00004008u;
+        return sign;
+    }
+    // Compare before chopping, including the fractional tail at E255.
+    if (exponent > 255 || (exponent == 255 && product > (0xFFFFFFull << shift)))
+    {
+        fcr31 |= 0x00008010u;
+        return sign | 0x7FFFFFFFu;
+    }
+    const u32 magnitude = (static_cast<u32>(exponent) << 23) |
+                          (static_cast<u32>(product >> shift) & 0x7FFFFFu);
+    const u32 word = sign | magnitude;
+    if (magnitude == 0x00800000u || (product & ((1ull << shift) - 1u)) >= 0x8000u)
+        return word;
+    return (product >> shift) != (eeMulArray(a, b) >> shift) ? word - 1u : word;
+}
+
+// ADD(S)/SUB(S) and their accumulator forms. The reference keeps one
+// guard bit after alignment. Flags use the unmasked sum instead.
+static u32 eeAddSingle(u32 a, u32 b, u32& fcr31)
+{
+    constexpr u32 signBit = 0x80000000u;
+    constexpr u32 fraction = 0x7FFFFFu;
+    fcr31 &= ~0x0000C000u;
+    const bool reverse = (a & ~signBit) < (b & ~signBit);
+    const u32 larger = reverse ? b : a;
+    const u32 smaller = reverse ? a : b;
+    const u32 hi = (larger >> 23) & 255u;
+    const u32 lo = (smaller >> 23) & 255u;
+    if (lo == 0u)
+        return hi == 0u ? a & b & signBit : larger;
+
+    const u32 distance = hi - lo;
+    const u32 lhs = (larger & fraction) | 0x800000u;
+    const u32 rhs = (smaller & fraction) | 0x800000u;
+    const u32 aligned = (rhs << 1) >> (distance < 25u ? distance : 25u);
+    const bool subtract = ((a ^ b) & signBit) != 0u;
+    const u32 magnitude = (lhs << 1) + (subtract ? 0u - aligned : aligned);
+    if (magnitude == 0u)
+        return 0u;
+
+    // At E255 an addition can exceed the maximum before clipping even
+    // if the aligned operand vanished. At d >= 53 it is smaller than
+    // one binary64 step at the maximum and truncates away under RZ.
+    if (hi == 255u && !subtract && distance <= 52u)
+    {
+        const u32 room = 0xFFFFFFu - lhs;
+        if (distance < 24u ? ((rhs - 1u) >> distance) >= room : room == 0u)
+        {
+            fcr31 |= 0x00008010u;
+            return (larger & signBit) | 0x7FFFFFFFu;
+        }
+    }
+
+    const int zeros = std::countl_zero(magnitude);
+    const int exponent = static_cast<int>(hi) + 7 - zeros;
+    // An underflow requires cancellation at distance zero or one, where
+    // alignment is exact. Keep the normalized fraction on underflow.
+    if (exponent <= 0)
+        fcr31 |= 0x00004008u;
+    const u32 bits = ((magnitude << zeros) >> 8) & fraction;
+    return (larger & signBit) | (exponent > 0 ? static_cast<u32>(exponent) << 23 : 0u) | bits;
+}
+
 static u32 eeMulRound(u32 fs, u32 ft, double exact)
 {
 	const u32 w = eeRoundToSingle(exact);
@@ -7356,8 +7464,8 @@ void Ps2EeFpuOp(R5900Context* ctx, uint32_t instruction)
     // eeToDouble flushes exponent-zero inputs to zero and expands every other
     // exponent (including 255) to a finite, normal host double. COP1 comparisons
     // therefore use neither host rounding nor denormal/exception handling.
-    const bool usesHostArithmetic = format == 20u || function <= 0x04u ||
-                                    (function >= 0x16u && function <= 0x1Fu);
+    const bool usesHostArithmetic = format == 20u || (function == 3u || function == 4u) ||
+                                    (function >= 0x16u && function <= 0x1Fu && (function < 0x18u || function > 0x1Au));
     std::optional<FloatEnvironment> environment;
     if (usesHostArithmetic)
         environment.emplace();
@@ -7374,24 +7482,13 @@ void Ps2EeFpuOp(R5900Context* ctx, uint32_t instruction)
         case 0x00u: case 0x01u: case 0x18u: case 0x19u:
         {
             const bool subtract = (function & 1u) != 0u;
-            const double exact = subtract ? eeToDouble(a) - eeToDouble(b) : eeToDouble(a) + eeToDouble(b);
-            u32 guardedA = a;
-            u32 guardedB = b;
-            fpuGuardMask(guardedA, guardedB);
-            // Flags use the unguarded sum. Reuse it when neither operand changes.
-            const double guarded = guardedA == a && guardedB == b
-                ? exact
-                : eeToDouble(guardedA) + eeToDouble(guardedB ^ (subtract ? 0x80000000u : 0u));
-            result = eeRoundToSingle(guarded, true);
-            raiseOrClearOU(ctx->fcr31, exact);
+            result = eeAddSingle(a, subtract ? b ^ 0x80000000u : b, ctx->fcr31);
             accumulator = (function & 0x18u) == 0x18u;
             break;
         }
         case 0x02u: case 0x1Au:
         {
-            const double product = eeToDouble(a) * eeToDouble(b);
-            result = eeMulRound(a, b, product);
-            raiseOrClearOU(ctx->fcr31, product);
+            result = eeMulSingle(a, b, ctx->fcr31);
             accumulator = function == 0x1Au;
             break;
         }

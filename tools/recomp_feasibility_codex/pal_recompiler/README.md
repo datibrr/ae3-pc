@@ -1,85 +1,24 @@
-# Recompiler für die geprüfte PAL-Adresskarte
+# PAL recompiler
 
-Das Rezept rekonstruiert den in `warm142` verwendeten PS2Recomp-Quellstand
-aus dem öffentlichen Upstream-Commit `2c5fbb93…` und zwölf Hostpatches.
-`manifest.json` enthält die Patchreihenfolge, vollständigen Hashes und
-vorgegebenen Zeilenenden. Elf Patches liegen bereits in
-`tools/recomp_feasibility_codex`. Der neue Patch erhält bei signierten
-EE-Sprungbedingungen die 64-Bit-Registerbreite.
+The Windows package includes a ready-to-use `prebuilt/recompiler/ps2_recomp.exe`. To inspect its sources, start at [manifest.json](manifest.json). It records the upstream PS2Recomp commit, the 13 patches in application order, line endings and file hashes. The corresponding build record is in [the source offer](../../../licenses/source-offer/recompiler-build-receipt.json).
 
-Die Befehle laufen vom Projektverzeichnis aus.
+## Prepare the Windows sources
+
+From the extracted Windows ZIP, choose a new output directory under `local`. This step only prepares the tool sources. It requires no game image.
 
 ```powershell
 $recipe = './tools/recomp_feasibility_codex/pal_recompiler/prepare_recompiler.py'
 python -B $recipe --upstream ./external/PS2Recomp --output ./local/recomp-cli-source
 ```
 
-## Quellcache
+The Windows snapshot contains 291 source files. The manifest covers an upstream tree with 296 entries. The five omitted Vita modules are listed in the build record. They are unused by the Windows tool.
 
-Für den eigentlichen Toolbuild eine x64 Visual Studio Developer PowerShell
-mit CMake und Ninja verwenden. Die fünf Compiler-Abhängigkeiten stammen aus
-gepinnten Git-Checkouts. Auf einem neuen Rechner aus dem Projektordner
-einmal die folgenden frischen Pfade vorbereiten. Bei einem vorhandenen
-passenden Checkout dessen Pfad direkt an das Build-Rezept übergeben.
+## Rebuild the recompiler
+
+In an x64 Visual Studio developer shell with CMake and Ninja, provide the five dependency checkouts described by `tool_dependencies` in the manifest. Use their recorded commits and initialize the toml11 submodules. The cache directory must contain `elfio-src`, `toml11-src`, `fmt-src`, `libdwarf-src` and `rabbitizer-src`.
 
 ```powershell
-$recipe = './tools/recomp_feasibility_codex/pal_recompiler/prepare_recompiler.py'
-$pins = Get-Content -Raw ./tools/recomp_feasibility_codex/pal_recompiler/manifest.json | ConvertFrom-Json
-$ps2recomp = 'external/PS2Recomp'
-$toolCheckouts = 'local/recompiler-deps'
-$sources = [ordered]@{
-    elfio = 'https://github.com/serge1/ELFIO.git'
-    toml11 = 'https://github.com/ToruNiina/toml11.git'
-    fmt = 'https://github.com/fmtlib/fmt.git'
-    libdwarf = 'https://github.com/davea42/libdwarf-code.git'
-    rabbitizer = 'https://github.com/Decompollaborate/rabbitizer.git'
-}
-New-Item -ItemType Directory -Force external, $toolCheckouts | Out-Null
-git clone --no-checkout https://github.com/ran-j/PS2Recomp.git $ps2recomp
-if ($LASTEXITCODE -ne 0) { throw 'PS2Recomp konnte nicht geklont werden.' }
-git -C $ps2recomp checkout --detach $pins.upstream_commit
-if ($LASTEXITCODE -ne 0) { throw 'Der gepinnte PS2Recomp-Commit fehlt.' }
-foreach ($name in $sources.Keys) {
-    $destination = Join-Path $toolCheckouts "$name-src"
-    git clone --no-checkout $sources[$name] $destination
-    if ($LASTEXITCODE -ne 0) { throw "Checkout für $name konnte nicht geklont werden." }
-    git -C $destination checkout --detach $pins.tool_dependencies.$name.commit
-    if ($LASTEXITCODE -ne 0) { throw "Der gepinnte Commit für $name fehlt." }
-}
-git -C (Join-Path $toolCheckouts 'toml11-src') submodule update --init --recursive
-if ($LASTEXITCODE -ne 0) { throw 'Die gepinnten toml11-Submodule fehlen.' }
+python -B $recipe --upstream ./external/PS2Recomp --deps ./local/recompiler-deps --output ./local/recomp-cli --build-tool
 ```
 
-Der Build verwendet diese Checkouts offline und prüft beim Archivieren
-die vollständigen gepinnten Baum-Hashes.
-
-```powershell
-python -B $recipe --upstream $ps2recomp --deps $toolCheckouts --output ./local/recomp-cli --build-tool
-```
-
-Dieser Schritt baut das Ziel `ps2_recomp` und ruft anschließend den vorhandenen
-`test_body_ranges.py` für die synthetischen ELFs auf. Die Folgeeingaben für
-`translate_body_map.py` liegen danach bei
-`local/recomp-cli/admission/build_adapter/build_report.json` und
-`local/recomp-cli/cli_tests/report.json`. Die Pfade zur eigenen PAL-ELF und zur
-portablen Adresskarte kommen erst beim nachgelagerten Übersetzungsschritt hinzu.
-
-Der lokale Nachbau vom 3. Dezember bestätigt alle 296 Dateien
-des historischen Toolbaums und 3.172 Quelldateien seiner fünf
-Abhängigkeiten. Der frisch gebaute Recompiler besteht alle 13
-synthetischen CLI-Tests. Belege liegen unter `local/recomp-cli-release1/`.
-Mit der geprüften PAL-Karte erzeugt dieses frische Tool aus der eigenen
-Disc 25.440 C++-Funktionen. Die Übersetzung dauerte lokal 115 Sekunden.
-Die beiden ausgewiesenen strikten Stopps und der vollständige Link
-gehören weiterhin zur Spielprüfung. Der erzeugte Spielcode bleibt lokal.
-Übersetzungsbericht `local/recomp-generate-release1/report.json`.
-
-## Pfadfreier Toolbau
-
-Der Toolbau übergibt `/d1trimfile:` für den Quellbaum und `deps/` über
-`CMAKE_C_FLAGS` und `CMAKE_CXX_FLAGS`. Die Werte wiederholen die MSVC-Standardflags
-von CMake (`/DWIN32 /D_WINDOWS`, bei C++ zusätzlich `/EHsc`); nur das Kürzen der
-Pfade in `__FILE__` kommt hinzu. Der Code bleibt unverändert, die SHA-256 der EXE
-ändert sich. Eine frisch gebaute EXE besteht dieselben synthetischen CLI-Prüfungen
-(`cli_tests/report.json`) und trägt keinen lokalen Pfad mehr. Beim Ersetzen im
-Prebuilt-Ordner `recompiler/ps2_recomp.exe` und dessen Manifest-Hash erneuern.
+The build runs the [synthetic CLI tests](../test_body_ranges.py). For a game build, [the preparation script](../host_release/prepare_ee_sources.py) uses the player's own disc and the [assembly checks](../pal_first_delta/assemble_ee_sources.py). The [VU0 input list](../pal_first_delta/vu0_columns.json) specifies nine operations across six generated source files.

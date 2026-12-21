@@ -51,8 +51,51 @@ from package_identity import compatible_installation, outdated_installation, rea
 from toolchain import MAX_ROOT_LENGTH, windows_path_length
 
 STEP = re.compile(r"^\s*SCHRITT\s+(\d{1,9})\s*/\s*(\d{1,9})(?:\s+(.*))?$")
+EE_PHASE = re.compile(r"EE-Phase: (configure|inputs|previous|copy|verify_copy|build|reused|seal)")
 FILES = re.compile(r"EE-Kompilierung:.*\((\d+)/(\d+)\)")
 PERCENT = re.compile(r"(?<![\w.,+\-])([0-9]{1,3}(?:[.,][0-9]+)?)\s*%")
+
+
+def avx2_available() -> bool | None:
+    # PF_AVX2_INSTRUCTIONS_AVAILABLE is defined from Windows 10 build 19041.
+    try:
+        if sys.getwindowsversion().build < 19041 or hasattr(ctypes.windll.ntdll, "wine_get_version"):
+            return None
+        return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))
+    except (AttributeError, OSError):
+        return None
+
+
+def recompiler_diagnostic(reader, offset: int) -> bytes:
+    # Only inspect this attempt and the known local log, never a path from stderr.
+    path = LOCAL / "release-build/ee-sources/recompiler.log"
+    try:
+        reader.seek(max(offset, reader.seek(0, os.SEEK_END) - 8192))
+        lines = reader.read().decode("utf-8", errors="replace").splitlines()
+        if not any(re.fullmatch(r"recompiler exited with status -?\d+\. See " + re.escape(str(path)), line)
+                   for line in lines):
+            return b""
+        if path.resolve() != path or not path.is_file():
+            return b""
+        with path.open("rb") as log:
+            log.seek(max(0, log.seek(0, os.SEEK_END) - 4096))
+            detail = log.read(4096).decode("utf-8", errors="replace").strip()
+    except OSError:
+        return b""
+    # The first failed CLI check can precede the last 4 KiB of output.
+    report = path.parent / "recompiler/cli_tests/report.json"
+    try:
+        if report.resolve() == report and report.stat().st_size <= 4 * 1024 * 1024:
+            summary = json.loads(report.read_bytes())
+            if summary["scope"] == "synthetic body-range CLI tests":
+                for case in summary["cases"]:
+                    code = case["exit_code"]
+                    if case["passed"] is False and type(code) is int:
+                        detail += f"\nFirst failed recompiler CLI check: exit {code} (0x{code & 0xffffffff:08X})"
+                        break
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        pass
+    return ("\n--- recompiler.log ---\n" + detail + "\n").encode("utf-8") if detail else b""
 
 
 def package_problem():
@@ -122,12 +165,15 @@ def compile_unit(line: str) -> str:
 
 def compile_detail(done: int, total: int, elapsed: float, rate: float | None, unit: str = "Datei", english=False) -> str:
     """Detailzeile während des EE-Kompilierens."""
+    percent = 100 * done / total if total else 0
+    if done < total:
+        percent = min(percent, 99.9)
     if english:
         unit = "Group" if unit == "Gruppe" else "File"
         eta = format_clock(max(0, (total - done) / rate)) + " remaining" if rate else "Estimating time …"
-        return f"{unit} {done:,} of {total:,} · {100 * done / max(total, 1):.1f}% · {format_clock(elapsed)} elapsed · {eta}"
+        return f"{unit} {done:,} of {total:,} · {percent:.1f}% · {format_clock(elapsed)} elapsed · {eta}"
     parts = [f"{unit} {done:,} von {total:,}".replace(",", "."),
-             f"{100 * done / total:.1f} %".replace(".", ",") if total else "0 %",
+             f"{percent:.1f} %".replace(".", ",") if total else "0 %",
              f"vergangen {format_minutes(elapsed)}"]
     if rate:
         parts.append(f"noch ca. {format_minutes((total - done) / rate)}")
@@ -206,6 +252,15 @@ import sys
 
 if sys.stdin.buffer.read(1) != b"1":
     sys.exit(1)
+# Only this gated driver has a private CREATE_NO_WINDOW console. Ninja reads
+# MSVC /showIncludes as UTF-8, including during configuration and resume.
+if os.name == "nt":
+    import ctypes
+    kernel = ctypes.WinDLL("kernel32")
+    pids = (ctypes.c_ulong * 2)()
+    if kernel.GetConsoleProcessList(pids, 2) == 1 and pids[0] == kernel.GetCurrentProcessId():
+        if not kernel.SetConsoleOutputCP(65001) or kernel.GetConsoleOutputCP() != 65001:
+            print("UTF-8 build output unavailable. Non-ASCII paths may require rebuilding.", flush=True)
 sys.argv = sys.argv[1:]
 sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
 runpy.run_path(sys.argv[0], run_name="__main__")
@@ -958,6 +1013,14 @@ class Launcher:
 
     def check_tools(self, iso: str) -> tuple[bool, list[str]]:
         from build_from_iso import BuildError, check_iso
+        if avx2_available() is False:
+            message = self.t("avx2_required")
+            try:
+                with BUILD_LOG.open("a", encoding="utf-8") as log:
+                    log.write(f"\n--- CPU ---\n{message}\n")
+            except OSError:
+                pass
+            raise BuildError(message)
         path = Path(iso)
         if not path.is_absolute() or iso.startswith(("\\\\", "//")):
             raise ValueError(self.t("local"))
@@ -1133,7 +1196,17 @@ class Launcher:
                                 time.sleep(0.05)
                         if pending:
                             self.emit_line(pending)
-                        return process.wait(), cancelled
+                        status = process.wait()
+                        if status and not cancelled and script.name == "build_from_iso.py":
+                            detail = recompiler_diagnostic(reader, offset)
+                            if detail:
+                                try:
+                                    output.seek(0, os.SEEK_END)
+                                    output.write(detail)
+                                    output.flush()
+                                except OSError:
+                                    pass  # Preserve the original build error.
+                        return status, cancelled
                     finally:
                         try:
                             if process.poll() is None:
@@ -1174,9 +1247,12 @@ class Launcher:
             self.k, self.n, self.fraction = k, n, 0.0
             self.step_origin = time.monotonic()
             self.compile_origin = None
+            self.ee_reused = False
             self.tick()
             name = STEP.match(line.strip())[3]
-            if self.t.english:
+            if name == "ee-hot":
+                name = self.t("ee_hot")
+            elif self.t.english:
                 name = {"ee-quellen": "Game sources", "ee-makros": "Macros", "vu0": "VU0",
                         "kernel-lookups": "Kernel tables", "hostarchiv": "Host library",
                         "runner-objekte": "Runner", "ui-archive": "Interface", "ee-kompilierung": "Game code",
@@ -1188,16 +1264,36 @@ class Launcher:
             if percent is not None:
                 self.fraction = max(self.fraction, percent / 100)
             self.bar["value"] = 100 * (self.k - 1 + self.fraction) / self.n
+        phase = EE_PHASE.fullmatch(line.strip())
         files = FILES.search(line)
+        if phase and self.k is not None:
+            self.show_ee_phase(phase[1])
         if files:
             done, total = map(int, files.groups())
+            if done == total and self.k is not None:
+                self.show_ee_phase("finish")
+                return
             now = time.monotonic()
             if getattr(self, "compile_origin", None) is None:
+                if self.k is not None:
+                    self.show_ee_phase("compiling")
                 self.compile_origin = (now, done)
                 self.build_origin = getattr(self, "build_origin", None) or now
             start, first = self.compile_origin
             rate = (done - first) / (now - start) if now - start >= 30 and done - first >= 20 else None
             self.detail.set(compile_detail(done, total, now - self.build_origin, rate, compile_unit(line), self.t.english))
+
+    def show_ee_phase(self, phase):
+        self.compile_origin = None
+        if phase == "build":
+            self.ee_reused = False
+            self.fraction = 0.0
+            self.bar["value"] = 100 * (self.k - 1) / self.n
+        elif phase == "reused":
+            self.ee_reused = True
+        self.step_name = self.t("ee_" + phase)
+        self.heading.set(self.t("step", k=self.k, n=self.n) + " · " + self.step_name)
+        self.tick()
 
     def failure_message(self, phase, code):
         if self.access_error:
@@ -1394,7 +1490,10 @@ class Launcher:
         if (self.mode != "build" or getattr(self, "step_origin", None) is None
                 or getattr(self, "compile_origin", None) is not None or self.cancel.is_set()):
             return
-        self.detail.set(step_detail(now - self.step_origin, now - (self.build_origin or self.step_origin), self.t.english))
+        detail = step_detail(now - self.step_origin, now - (self.build_origin or self.step_origin), self.t.english)
+        if getattr(self, "ee_reused", False):
+            detail = detail.split("\n", 1)[0] + "\n" + self.t("reused_detail")
+        self.detail.set(detail)
 
     def poll(self) -> None:
         if time.monotonic() - getattr(self, "last_tick", 0.0) >= 1.0:

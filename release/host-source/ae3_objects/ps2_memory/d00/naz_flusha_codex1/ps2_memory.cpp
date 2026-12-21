@@ -38,6 +38,7 @@
 
 
 // Private CPP-only diagnostic; no class-layout or public-header change.
+bool ps2xResearchG4Enabled() noexcept;
 void ps2xResearchG4Observe(const void *, const char *, uint64_t, uint64_t, uint64_t, uint64_t,
                          const uint8_t *, uint32_t) noexcept;
 
@@ -256,7 +257,19 @@ namespace
             auto &context = history_.back();
             const uint32_t offset = tag - context.firstTag;
             if (offset >= 64u * 16u)
-                return addAfterMaterializing(state);
+            {
+                if (tag < context.firstTag)
+                    return addAfterMaterializing(state);
+                try
+                {
+                    history_.push_back({asr0, tag, 1u});
+                    return true;
+                }
+                catch (const std::bad_alloc &)
+                {
+                    return addAfterMaterializing(state);
+                }
+            }
             const uint64_t bit = uint64_t{1} << (offset / 16u);
             if ((context.tags & bit) != 0u)
                 return false;
@@ -984,6 +997,20 @@ uint32_t PS2Memory::advanceEeTimers(uint64_t eeCycles) noexcept
         }
 
         const uint64_t clockHz = kEeTimerClockHz[timer.mode & kEeTimerModeClksMask];
+        // Between register writes, keep the fractional phase and whole
+        // quiet ticks together until the next match or wrap. Neither flags
+        // nor interrupt state can change before that instant. The horizon
+        // already subtracts clockRemainder in these same numerator units.
+        if (eeCycles < kEeClockHz)
+        {
+            const uint64_t phase = eeCycles * clockHz + timer.clockRemainder;
+            const uint32_t next = timer.count < timer.compare ? timer.compare : 0x10000u;
+            if (phase < (next - timer.count) * kEeClockHz)
+            {
+                timer.clockRemainder = phase;
+                continue;
+            }
+        }
         const uint64_t wholeSeconds = eeCycles / kEeClockHz;
         const uint64_t remainingCycles = eeCycles % kEeClockHz;
         const uint64_t scaled = remainingCycles * clockHz + timer.clockRemainder;
@@ -1386,6 +1413,11 @@ void ps2x::research::validateHardwareRoute(PS2Memory &memory, uint32_t address, 
     // The subsequent typed load/store still checks the backing-memory bounds.
     static_assert(PS2_RAM_SIZE <= 0x10000000u - 16u);
     if (physical < PS2_RAM_SIZE && widthBits <= 128u)
+        return;
+    // Exact 32-bit read routes for D1_CHCR, DMAC_STAT and INTC_MASK.
+    // The device handler still performs the read and all synchronization.
+    if (!write && widthBits == 32u &&
+        (physical == 0x10009000u || physical == 0x1000E010u || physical == 0x1000F010u))
         return;
     validateDeviceRoute(memory, address, physical, widthBits, write, pc);
 }
@@ -1945,6 +1977,9 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
     if (decodeEeTimerRegister(address, timerIndex, timerOffset))
     {
         EeTimer &timer = m_eeTimers[timerIndex];
+        // Apply all quiet ticks under the old mode and comparison value.
+        timer.count += static_cast<uint32_t>(timer.clockRemainder / kEeClockHz);
+        timer.clockRemainder %= kEeClockHz;
         switch (timerOffset)
         {
         case kEeTimerCountOffset:
@@ -2420,6 +2455,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                     uint32_t asr1 = m_ioRegisters[channelBase + 0x50];
                     uint32_t asp = (chcr >> 4) & 0x3u;
                     const bool tieEnabled = (chcr & (1u << 7)) != 0u;
+                    const bool observeVif1 = channelBase == 0x10009000u && ps2xResearchG4Enabled();
                     // These are explicit host preparation budgets, not guest END tags.
                     // An exhausted budget must never publish a successful chain prefix.
                     constexpr uint32_t kMaxChainTags = 1u << 20;
@@ -2504,7 +2540,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                                 chunk = maxSz2 - src;
                             if (chunk == 0)
                                 break;
-                            if (channelBase == 0x10009000u)
+                            if (observeVif1)
                                 ps2xResearchG4Observe(this, "vif_chain_chunk", dmaStartCount(), srcAddr, chainBytes,
                                                      (uint64_t(scratch) << 32u) | src, base2 + src, chunk);
                             appendChainBytes(base2 + src, chunk);
@@ -2638,7 +2674,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                             break;
                         }
 
-                        if (channelBase == 0x10009000u)
+                        if (observeVif1)
                             ps2xResearchG4Observe(this, "vif_dma_tag", dmaStartCount(), currentTagAddr, chainBytes, dataAddr, tp, 16u);
                         if (transferTagData)
                         {
@@ -2646,7 +2682,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                                 failChain("host byte budget exhausted");
 
                             // TTE uses the upper half of the already validated DMA tag.
-                            if (channelBase == 0x10009000u)
+                            if (observeVif1)
                                 ps2xResearchG4Observe(this, "vif_tte_chunk", dmaStartCount(), currentTagAddr + 8u,
                                                      chainBytes, (uint64_t(tagInSPR) << 32u) | (physTag + 8u),
                                                      tp + 8u, 8u);
@@ -3692,7 +3728,7 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
         switch (timerOffset)
         {
         case kEeTimerCountOffset:
-            return timer.count & 0xFFFFu;
+            return timer.count + static_cast<uint32_t>(timer.clockRemainder / kEeClockHz);
         case kEeTimerModeOffset:
             return timer.mode & (kEeTimerModeConfigMask | kEeTimerModeStatusMask);
         case kEeTimerCompareOffset:

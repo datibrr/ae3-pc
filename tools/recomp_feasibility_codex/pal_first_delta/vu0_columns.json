@@ -1,0 +1,109 @@
+{
+ "schema": "ae3-vu0-columns-1",
+ "elf_sha256": "aad6ae764e5ed8a2ff5bfcb54f217a39f588a74596319de48aa2c053ae96bf5f",
+ "helper": "Ps2Vu0FmacColumn",
+ "call": "Ps2Vu0FmacColumn(ctx, ",
+ "column_count": 9,
+ "files": {
+  "FUN_0019d6b8_0x19d6b8.cpp": {
+   "function_start": "0x19d6b8",
+   "preimage": "59b64ad92c6b6894f89d58896c34b7744c5c2453abd15b462e47cbeda3bf50b1",
+   "postimage": "da9b6de8f6ca392f59d909668c292910e68568a7082d39c532410fe6cdcd6a64",
+   "column_pcs": [
+    [
+     "0x19d6d0",
+     "0x19d6d4",
+     "0x19d6d8",
+     "0x19d6dc"
+    ]
+   ]
+  },
+  "FUN_00288014_0x288014.cpp": {
+   "function_start": "0x288014",
+   "preimage": "d799547aa5617d38933df14c40173035a108efbe5df55ac4124cce8a38234d52",
+   "postimage": "f03bd54300d0126e6e5dfd755c72283e9869c1c451bcef057a0efc5ccf723be8",
+   "column_pcs": [
+    [
+     "0x288024",
+     "0x288028",
+     "0x288034",
+     "0x288038"
+    ]
+   ]
+  },
+  "FUN_00288078_0x288078.cpp": {
+   "function_start": "0x288078",
+   "preimage": "319069e259d074925269ac55c5e2fd401c87560e7ed62555fc30443588dcbbc1",
+   "postimage": "f58b9c0e2d6d33d2750d97e2d720cb593a7be67533688d7cac3e8e183f7d5ba4",
+   "column_pcs": [
+    [
+     "0x288088",
+     "0x28808c",
+     "0x288098",
+     "0x28809c"
+    ]
+   ]
+  },
+  "FUN_003baec8_0x3baec8.cpp": {
+   "function_start": "0x3baec8",
+   "preimage": "84d39c948f825e8e346d326e5e275326fb4c29a56b2f68db0370a2cfb9104f70",
+   "postimage": "43a721013ca7b15697b21178c1eed2b47079a2d05e57f37c4b8fabab0a1f9bd0",
+   "column_pcs": [
+    [
+     "0x3baee0",
+     "0x3baee4",
+     "0x3baee8",
+     "0x3baeec"
+    ]
+   ]
+  },
+  "FUN_003bd630_0x3bd630.cpp": {
+   "function_start": "0x3bd630",
+   "preimage": "bd465540f673a51dda948ecf13e68e889efb15638eee04945fbdce3695fd93a2",
+   "postimage": "5923d17c937eb8746723b8a2c70ec571967854fef2cdb7ed9af73422b78bc7d1",
+   "column_pcs": [
+    [
+     "0x3bd644",
+     "0x3bd648",
+     "0x3bd64c",
+     "0x3bd650"
+    ]
+   ]
+  },
+  "FUN_00442230_0x442230.cpp": {
+   "function_start": "0x442230",
+   "preimage": "65b1c66fe7bb04ea993b43815263f87985389c2319e8dcef4d871d92f6633343",
+   "postimage": "ea6dba348a45a24bc1c9f0cf9021c5bd00eb8e4d9dce5ccd924b7ee3b401a95b",
+   "column_pcs": [
+    [
+     "0x442244",
+     "0x44224c",
+     "0x442250",
+     "0x442254"
+    ],
+    [
+     "0x442260",
+     "0x442264",
+     "0x442268",
+     "0x442270"
+    ],
+    [
+     "0x442278",
+     "0x442280",
+     "0x442284",
+     "0x442288"
+    ],
+    [
+     "0x44228c",
+     "0x442294",
+     "0x442298",
+     "0x44229c"
+    ]
+   ]
+  }
+ },
+ "assembly_counts": {
+  "generated_functions": 25510,
+  "dispatch_addresses": 397900
+ }
+}

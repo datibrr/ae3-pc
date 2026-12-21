@@ -169,10 +169,34 @@ def achievement_libraries(source, build):
     if not cmake:
         raise ValueError("CMake missing from VS environment")
     subprocess.run([cmake, "-S", str(source), "-B", str(build), "-G", "Ninja",
-                    "-DCMAKE_BUILD_TYPE=Release", f"-DRL_ACH_ROOT={source / 'upstream'}"], check=True)
+                    "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_TRY_COMPILE_CONFIGURATION=Release",
+                    f"-DRL_ACH_ROOT={source / 'upstream'}"], check=True)
     subprocess.run([cmake, "--build", str(build), "--target", "ae3_achievements", "--parallel", "4"],
                    check=True)
     return [build / "ae3_achievements.lib", build / "sdk/rl_achievements.lib"]
+
+
+def optimized_objects(ee, hot, host, early, regular):
+    root = Path(__file__).resolve()
+    sys.path[:0] = [str(root.parents[2] / "release"), str(root.parent / "runtime")]
+    import ee_hot
+    from build_host_archive import OPTIMIZED_UNITS
+
+    if hot != ee.parent / "ee-hot" or host != ee.parent / "host/ae3_research_runtime.lib":
+        raise ValueError("The optimized inputs must belong to this build")
+    report = ee_hot.checked_report(ee)
+    compiler = Path(report["compiler_sdk_paths"]["compiler"])
+    linker = shutil.which("link.exe")
+    if not linker:
+        raise ValueError("The optimizer needs the x64 MSVC linker")
+    archive = json.loads(host.with_name("receipt.json").read_bytes())
+    if (archive.get("complete") is not True or archive.get("archive_order_checked") is not True
+            or archive.get("optimized_host") != sorted(OPTIMIZED_UNITS)
+            or archive.get("toolset") != ee_hot.toolset(compiler)
+            or archive.get("archive") != stamp(host)):
+        raise ValueError("Rebuild the optimized host archive with the same compiler")
+    objects = ee_hot.verified(ee, hot, report, Path(linker))
+    return ee_hot.substitutions(early, regular, hot, objects)
 
 
 def main(args):
@@ -180,6 +204,10 @@ def main(args):
     exe = out / "ae3_research_runner.exe"
     late_bosses = getattr(args, "late_bosses", False) is True
     early, regular, report, ninja = ee_objects(args.ee_build.resolve(strict=True), args.studio_f, late_bosses)
+    hot = getattr(args, "hot", None)
+    if hot:
+        early, regular = optimized_objects(args.ee_build.resolve(strict=True), hot.resolve(strict=True),
+                                           args.host.resolve(strict=True), early, regular)
     entry = args.entry_objects.resolve(strict=True)
     ffi = args.ffmpeg.resolve(strict=True)
     media = MPEG2_LIBRARIES if args.ffmpeg_mpeg2 else FFMPEG_LIBRARIES
@@ -198,7 +226,7 @@ def main(args):
         "/nologo", fast_log, *early, *regular, main_object, debug_panel, *lib,
         *(name + ".lib" for name in SYSTEM_LIBRARIES),
         f"/out:{exe}", f"/pdb:{exe.with_suffix('.pdb')}", "/PDBALTPATH:%_PDB%", "/version:0.0", "/machine:x64",
-        "/INCREMENTAL:NO", "/subsystem:console", f"/map:{exe.with_suffix('.map')}",
+        *(["/LTCG"] if hot else []), "/INCREMENTAL:NO", "/subsystem:console", f"/map:{exe.with_suffix('.map')}",
         "/MANIFEST:EMBED,ID=1", "/OPT:NOICF", "/OPT:REF", "/DEBUG:FULL",
     ]
     icon = None
@@ -209,6 +237,8 @@ def main(args):
     response.write_text("\n".join(subprocess.list2cmdline([str(arg)]) for arg in inputs) + "\n", encoding="utf-16")
     receipt = {"complete": False, "ee_build": report, "ninja": ninja, "ee_objects": len(early) + len(regular),
                "components": [stamp(path) for path in components], "response": stamp(response), "guest_runs": 0}
+    if hot:
+        receipt["optimized_ee"] = stamp(hot / "receipt.json")
     if not args.prepare_only:
         linker = shutil.which("link.exe")
         if not linker or os.environ.get("VSCMD_ARG_TGT_ARCH", "").lower() != "x64":
@@ -232,6 +262,7 @@ def main(args):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--ee-build", type=Path, required=True, help="Completed compile_generated.py output")
+    cli.add_argument("--hot", type=Path, help="Selected optimized EE objects from this build")
     cli.add_argument("--entry-objects", type=Path, required=True, help="Folder with the three host entry objects")
     for option in ("host", "iop", "raylib", "imgui", "rlimgui"):
         cli.add_argument("--" + option, type=Path, required=True, help="The locally built " + option + " archive")

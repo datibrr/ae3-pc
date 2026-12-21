@@ -7,6 +7,7 @@ Successful compilation does not establish linkage, supported instructions, boot,
 or gameplay. Generated unsupported-instruction throws can compile successfully.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -18,6 +19,8 @@ import time
 
 
 HEADER_SUFFIXES = {'.h', '.hpp', '.hh', '.hxx', '.inc', '.inl'}
+# MSVC appends or prepends these options outside the recorded build commands.
+FOREIGN_TOOL_FLAGS = frozenset({'CL', '_CL_', 'LINK', '_LINK_'})
 # Der Release-Treiber setzt AE3_VS_INSTALL auf die gefundene VS-2022-Installation (auch Community usw.).
 VS_BUILD_TOOLS = Path(os.environ.get('AE3_VS_INSTALL')
                       or 'C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools')
@@ -25,12 +28,24 @@ VS_DEV_CMD = VS_BUILD_TOOLS / 'Common7/Tools/VsDevCmd.bat'
 NINJA = VS_BUILD_TOOLS / 'Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe'
 
 
+_final_name = None
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    _final_name = getattr(ctypes.WinDLL("kernel32"), "GetFinalPathNameByHandleW", None)
+    if _final_name is not None:
+        _final_name.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
+        _final_name.restype = wintypes.DWORD
+
+
 def sha(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def snapshot(generated, upstream, harness, template, runtime_macros):
+def _snapshot_paths(generated, upstream, harness, template, runtime_macros):
     sources = sorted(generated.rglob('*.cpp'))
     paths = set(sources)
     paths.update(path for path in generated.rglob('*')
@@ -41,6 +56,11 @@ def snapshot(generated, upstream, harness, template, runtime_macros):
     paths.update((harness, template))
     if runtime_macros is not None:
         paths.add(runtime_macros)
+    return sources, paths
+
+
+def snapshot(generated, upstream, harness, template, runtime_macros):
+    sources, paths = _snapshot_paths(generated, upstream, harness, template, runtime_macros)
     resolved = {}
     hashes = {}
     for path in sorted(paths):
@@ -48,6 +68,66 @@ def snapshot(generated, upstream, harness, template, runtime_macros):
         resolved[path] = name
         hashes[name] = sha(path)
     return [resolved[path] for path in sources], hashes
+
+
+def _read_block(paths):
+    buf = ctypes.create_unicode_buffer(264)
+    prefix = "\\\\?\\"
+    pairs = []
+    for path in paths:
+        text = str(path)
+        # Reuse the open file for the canonical name only for ordinary short paths.
+        if (path.is_absolute() and len(path.drive) == 2 and path.drive[0].isascii()
+                and path.drive[0].isalpha() and ":" not in text[2:]
+                and len(text.encode("utf-16-le", "surrogatepass")) < 496
+                and not any(part.endswith((" ", ".")) for part in path.parts)):
+            with path.open("rb") as stream:
+                size = _final_name(msvcrt.get_osfhandle(stream.fileno()), buf, len(buf), 0)
+                if 0 < size < len(buf) and buf.value == prefix + text:
+                    pairs.append((path, text, hashlib.file_digest(stream, "sha256").hexdigest()))
+                    continue
+        name = str(path.resolve())
+        pairs.append((path, name, sha(path)))
+    return pairs
+
+
+def verification_snapshot(generated, upstream, harness, template, runtime_macros, jobs=1):
+    if _final_name is None:
+        return snapshot(generated, upstream, harness, template, runtime_macros)
+    sources, paths = _snapshot_paths(generated, upstream, harness, template, runtime_macros)
+    resolved = {}
+    hashes = {}
+    ordered = sorted(paths)
+    workers = min(4, jobs) if type(jobs) is int and jobs in range(1, 33) else 1
+    # Each worker owns its name buffer. Merge in compiler order even when reads finish out of order.
+    if workers == 1:
+        blocks = [_read_block(ordered)]
+    else:
+        stride = (len(ordered) + workers - 1) // workers
+        chunks = (ordered[i:i + stride] for i in range(0, len(ordered), stride))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            blocks = list(pool.map(_read_block, chunks))
+    for block in blocks:
+        for path, name, digest in block:
+            resolved[path] = name
+            hashes[name] = digest
+    return [resolved[path] for path in sources], hashes
+
+
+def stage_headers(upstream, dest, inputs, controls):
+    # Reinstalling a package can refresh every header timestamp. Keep Ninja's
+    # dependencies local so only verified copies need their timestamps restored.
+    for name, digest in inputs.items():
+        source = Path(name)
+        if not source.is_relative_to(upstream) or source.suffix.lower() not in HEADER_SUFFIXES:
+            continue
+        target = dest / source.relative_to(upstream)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with source.open('rb') as src, target.open('xb') as dst:
+            shutil.copyfileobj(src, dst)
+        if sha(target) != digest:
+            raise RuntimeError(f'Header changed during preparation: {source}')
+        controls[str(target)] = digest
 
 
 def changes(before, after):
@@ -73,6 +153,11 @@ def toolset_pin(value):
     if len(parts) not in (3, 4) or not all(part.isdigit() for part in parts):
         raise argparse.ArgumentTypeError('expected a dotted numeric version such as 14.44.35207')
     return value
+
+
+def without_foreign_flags(env):
+    """Return a copy without the four MSVC flag variables, in any letter case."""
+    return {name: value for name, value in env.items() if name.upper() not in FOREIGN_TOOL_FLAGS}
 
 
 def environment_script_text(vcvars_ver=None, winsdk=None):
@@ -113,6 +198,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True, help='New output directory; must not exist')
     parser.add_argument('--generated', type=Path, required=True, help='Completed generator output directory')
+    parser.add_argument('--stage-headers', action='store_true',
+                        help='Compile against verified build-local copies of the upstream headers')
     parser.add_argument('--upstream', type=Path, required=True, help='Pinned PS2Recomp source directory')
     parser.add_argument('--cmake', help='CMake executable; otherwise use PATH or the local VS2022 copy')
     parser.add_argument('--generator', choices=('Visual Studio 17 2022', 'Ninja'),
@@ -226,13 +313,13 @@ def main():
                 record_error('output-fallback', fallback_error)
 
     stage = 'prepare'
-    child_environment = None
+    child_environment = without_foreign_flags(os.environ)
     toolchain_inputs = {}
     report['toolchain_inputs_before'] = toolchain_inputs
     try:
         save_report()
         toolchain_inputs[str(Path(cmake))] = sha(Path(cmake))
-        sources, inputs_before = snapshot(generated, upstream, harness, template, runtime_macros)
+        sources, inputs_before = verification_snapshot(generated, upstream, harness, template, runtime_macros, jobs=args.parallel)
         if len(sources) < 2:
             raise ValueError('Expected generated function code as well as register_functions.cpp')
         report.update(sources_before=sources, inputs_before=inputs_before,
@@ -252,7 +339,7 @@ def main():
                 report['environment_setup'] = environment_run
                 save_report()
                 started = time.monotonic()
-                setup_environment = os.environ.copy()
+                setup_environment = child_environment
                 setup_environment.pop('VSCMD_DEBUG', None)  # VS debug mode writes full environment logs.
                 setup_environment['VSCMD_SKIP_SENDTELEMETRY'] = '1'
                 try:
@@ -265,7 +352,7 @@ def main():
                         raise RuntimeError(f'VsDevCmd exited with status {exit_code}; environment output withheld')
                 finally:
                     environment_run['seconds'] = time.monotonic() - started
-                child_environment = parse_msvc_environment(environment_result.stdout)
+                child_environment = without_foreign_flags(parse_msvc_environment(environment_result.stdout))
                 if child_environment.get('VSCMD_ARG_TGT_ARCH') != 'x64':
                     raise RuntimeError('VsDevCmd did not select the x64 target')
                 if args.vcvars_ver and child_environment.get('VCTOOLSVERSION') != args.vcvars_ver:
@@ -285,8 +372,12 @@ def main():
                 del environment_result
         report['toolchain_inputs_before'] = toolchain_inputs
         stage = 'prepare'
+        include_root = upstream
+        if args.stage_headers:
+            include_root = out / 'headers'
+            stage_headers(upstream, include_root, inputs_before, control_inputs)
         source_text = ['set(AE3_GENERATED_DIR ' + cmake_literal(generated.as_posix()) + ')',
-                       'set(AE3_PS2RECOMP_ROOT ' + cmake_literal(upstream.as_posix()) + ')',
+                       'set(AE3_PS2RECOMP_ROOT ' + cmake_literal(include_root.as_posix()) + ')',
                        'set(AE3_GENERATED_PCH ' + ('ON' if args.pch else 'OFF') + ')',
                        'set(AE3_GENERATED_NO_LOGS ' + ('ON' if args.no_runtime_logs else 'OFF') + ')']
         if runtime_macros is not None:
@@ -311,7 +402,7 @@ def main():
         save_report()
         for index, command in enumerate(commands[:phases]):
             stage = 'configure' if index == 0 else 'compile'
-            current_sources, current_inputs = snapshot(generated, upstream, harness, template, runtime_macros)
+            current_sources, current_inputs = verification_snapshot(generated, upstream, harness, template, runtime_macros, jobs=args.parallel)
             if current_sources != sources or current_inputs != inputs_before:
                 raise RuntimeError('Compiler input set or hashes changed before the next command')
             if any(sha(Path(path)) != expected for path, expected in control_inputs.items()):
@@ -348,7 +439,7 @@ def main():
         exit_code = 130
     finally:
         try:
-            sources_after, inputs_after = snapshot(generated, upstream, harness, template, runtime_macros)
+            sources_after, inputs_after = verification_snapshot(generated, upstream, harness, template, runtime_macros, jobs=args.parallel)
             report.update(sources_after=sources_after, inputs_after=inputs_after,
                           input_changes=changes(inputs_before, inputs_after))
             control_after = {path: sha(Path(path)) for path in control_inputs if Path(path).is_file()}

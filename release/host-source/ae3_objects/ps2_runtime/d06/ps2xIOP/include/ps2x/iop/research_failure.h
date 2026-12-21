@@ -1,6 +1,7 @@
 #pragma once
 
 #include <exception>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -21,22 +22,30 @@ namespace ps2x::iop::research
 
     // IOP cycle accounting is noexcept. Preserve its first strict failure on
     // the EE executor until the outer, throwing run boundary can report it.
-    inline thread_local std::exception_ptr deferredFailure;
+    // Nur belegt, wenn tatsächlich eine Ausnahme vorliegt: has_value() == static_cast<bool>(*deferredFailure).
+    inline thread_local std::optional<std::exception_ptr> deferredFailure;
 
     inline void deferCurrentFailure() noexcept
     {
-        if (!deferredFailure)
-            deferredFailure = std::current_exception();
+        if (!deferredFailure.has_value())
+        {
+            if (std::exception_ptr current = std::current_exception())
+                deferredFailure.emplace(std::move(current));
+        }
     }
 
     inline bool hasDeferredFailure() noexcept
     {
-        return static_cast<bool>(deferredFailure);
+        return deferredFailure.has_value();
     }
 
     inline void rethrowDeferredFailure()
     {
-        if (auto failure = std::exchange(deferredFailure, {}))
-            std::rethrow_exception(failure);
+        if (deferredFailure.has_value())
+        {
+            std::exception_ptr failure = std::move(*deferredFailure);
+            deferredFailure.reset(); // exakt vor dem Rethrow leeren
+            std::rethrow_exception(std::move(failure));
+        }
     }
 }

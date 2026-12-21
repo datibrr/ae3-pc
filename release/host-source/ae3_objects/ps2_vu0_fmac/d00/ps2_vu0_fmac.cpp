@@ -76,13 +76,88 @@ To copyBits(const From &value)
 
     enum class FmacOperation { Add, Subtract, Multiply, MultiplyAdd, MultiplySubtract };
 
-template<bool Xyz = false>
-bool tryNormalFmacArithmetic(Ps2VuFmacState& state, const std::array<uint32_t, 4>& right,
-                             FmacOperation arithmetic, bool accumulatorDestination, bool cross = false) noexcept
+struct StateFmac
+{
+    Ps2VuFmacState &state;
+    const std::array<uint32_t, 4> &rightOperand;
+    static __m128i load(const std::array<uint32_t, 4> &words) noexcept
+    {
+        return _mm_loadu_si128(reinterpret_cast<const __m128i *>(words.data()));
+    }
+    __m128i left() const noexcept { return load(state.left); }
+    __m128i right() const noexcept { return load(rightOperand); }
+    __m128i acc() const noexcept { return load(state.accumulator); }
+    uint32_t overflow() const noexcept { return state.accOverflow; }
+
+    void store(__m128i result, unsigned mask, bool toAccumulator, unsigned zeros, unsigned signs) const noexcept
+    {
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(state.result.data()), result);
+        state.mac = zeros | (signs << 4u);
+        state.current = (zeros ? 1u : 0u) | (signs ? 2u : 0u);
+        state.sticky = state.current;
+        if (toAccumulator)
+            state.accOverflow = mask == 15u ? 0u : static_cast<uint8_t>(state.accOverflow & ~mask);
+    }
+};
+
+struct RegisterFmac
+{
+    R5900Context &ctx;
+    unsigned opcode;
+    int broadcast;
+
+    __m128i read(unsigned index) const noexcept
+    {
+        return index ? _mm_castps_si128(ctx.vu0_vf[index]) : _mm_set_epi32(0x3f800000,0,0,0);
+    }
+    __m128i left() const noexcept { return read((opcode >> 11u) & 31u); }
+    __m128i right() const noexcept
+    {
+        const auto ft = read((opcode >> 16u) & 31u);
+        switch (broadcast)
+        {
+        case 0: return _mm_shuffle_epi32(ft, 0x00);
+        case 1: return _mm_shuffle_epi32(ft, 0x55);
+        case 2: return _mm_shuffle_epi32(ft, 0xaa);
+        case 3: return _mm_shuffle_epi32(ft, 0xff);
+        case 4: return _mm_castps_si128(_mm_set1_ps(ctx.vu0_q));
+        case 5: return _mm_castps_si128(_mm_set1_ps(ctx.vu0_i));
+        default: return ft;
+        }
+    }
+    __m128i acc() const noexcept { return _mm_castps_si128(ctx.vu0_acc); }
+    uint32_t overflow() const noexcept { return ctx.vu0_acc_overflow; }
+
+    void store(__m128i result, unsigned mask, bool toAccumulator, unsigned zeros, unsigned signs) const noexcept
+    {
+        const unsigned fd = (opcode >> 6u) & 31u;
+        if (toAccumulator || fd)
+        {
+            __m128 &dest = toAccumulator ? ctx.vu0_acc : ctx.vu0_vf[fd];
+            if (mask != 15u)
+            {
+                const auto enabled = _mm_set_epi32(1,2,4,8);
+                const auto changed = _mm_cmpeq_epi32(_mm_and_si128(enabled, _mm_set1_epi32(mask)), enabled);
+                // Inactive result words are zero in the common arithmetic helper.
+                result = _mm_or_si128(result, _mm_andnot_si128(changed, _mm_castps_si128(dest)));
+            }
+            dest = _mm_castsi128_ps(result);
+        }
+        if (toAccumulator)
+            ctx.vu0_acc_overflow = mask == 15u ? 0u : static_cast<uint8_t>(ctx.vu0_acc_overflow & ~mask);
+        ctx.vu0_mac_flags = zeros | (signs << 4u);
+        const unsigned flags = (zeros ? 1u : 0u) | (signs ? 2u : 0u);
+        ctx.vu0_status = static_cast<uint16_t>((ctx.vu0_status & 0xff0u) | flags | (flags << 6u));
+    }
+};
+
+template<bool Xyz = false, bool Partial = false, class Operands>
+bool tryNormalFmacArithmetic(const Operands &src, FmacOperation arithmetic,
+                             bool accumulatorDestination, bool cross = false, unsigned laneMask = 0u) noexcept
 {
     const bool ternary = arithmetic == FmacOperation::MultiplyAdd || arithmetic == FmacOperation::MultiplySubtract;
-    constexpr unsigned destinationMask = Xyz ? 14u : 15u;
-    if (ternary && (Xyz ? (state.accOverflow & destinationMask) : state.accOverflow) != 0u)
+    const unsigned destinationMask = Partial ? laneMask : Xyz ? 14u : 15u;
+    if (ternary && (Xyz || Partial ? (src.overflow() & destinationMask) : src.overflow()) != 0u)
         return false;
 
     // With exponents 96..157, rounded products have exponents 65..188.
@@ -92,12 +167,13 @@ bool tryNormalFmacArithmetic(Ps2VuFmacState& state, const std::array<uint32_t, 4
     const auto magnitude = _mm_set1_epi32(INT32_MAX);
     const auto zero = _mm_setzero_si128();
     __m128i rejected = zero;
-    const auto active = _mm_set_epi32(0, -1, -1, -1);
-    const auto load = [](const std::array<uint32_t, 4>& words) {
-        return _mm_loadu_si128(reinterpret_cast<const __m128i*>(words.data()));
-    };
+    // Only enabled lanes participate in the bounds check and arithmetic.
+    const auto bits = _mm_set_epi32(1, 2, 4, 8);
+    const auto active = Partial
+        ? _mm_cmpeq_epi32(_mm_and_si128(_mm_set1_epi32(destinationMask), bits), bits)
+        : _mm_set_epi32(0, -1, -1, -1);
     const auto normalize = [&](__m128i input) {
-        if constexpr (Xyz)
+        if constexpr (Xyz || Partial)
             input = _mm_and_si128(input, active);
         const auto exponent = _mm_and_si128(input, _mm_set1_epi32(0x7f800000));
         const auto isZero = _mm_cmpeq_epi32(exponent, zero);
@@ -106,8 +182,8 @@ bool tryNormalFmacArithmetic(Ps2VuFmacState& state, const std::array<uint32_t, 4
         rejected = _mm_or_si128(rejected, _mm_andnot_si128(isZero, _mm_or_si128(low, high)));
         return _mm_castsi128_ps(_mm_andnot_si128(_mm_and_si128(magnitude, isZero), input));
     };
-    auto leftWords = load(state.left);
-    auto rightWords = load(right);
+    auto leftWords = src.left();
+    auto rightWords = src.right();
     if constexpr (Xyz)
     {
         if (cross)
@@ -119,7 +195,7 @@ bool tryNormalFmacArithmetic(Ps2VuFmacState& state, const std::array<uint32_t, 4
     }
     const auto x = normalize(leftWords);
     const auto y = normalize(rightWords);
-    const auto acc = ternary ? normalize(load(state.accumulator)) : _mm_setzero_ps();
+    const auto acc = ternary ? normalize(src.acc()) : _mm_setzero_ps();
     if (_mm_movemask_ps(_mm_castsi128_ps(rejected)))
         return false;
 
@@ -134,17 +210,12 @@ bool tryNormalFmacArithmetic(Ps2VuFmacState& state, const std::array<uint32_t, 4
     default: return false;
     }
 
-    const auto words = Xyz ? _mm_and_si128(_mm_castps_si128(value), active) : _mm_castps_si128(value);
+    const auto words = Xyz || Partial ? _mm_and_si128(_mm_castps_si128(value), active) : _mm_castps_si128(value);
     const auto isZero = _mm_cmpeq_epi32(_mm_and_si128(words, magnitude), zero);
     constexpr uint8_t reverseLaneBits[] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
     const unsigned zeros = reverseLaneBits[_mm_movemask_ps(_mm_castsi128_ps(isZero))] & destinationMask;
     const unsigned signs = reverseLaneBits[_mm_movemask_ps(value)] & destinationMask;
-    _mm_storeu_si128(reinterpret_cast<__m128i*>(state.result.data()), words);
-    state.mac = zeros | (signs << 4u);
-    state.current = (zeros ? 1u : 0u) | (signs ? 2u : 0u);
-    state.sticky = state.current;
-    if (accumulatorDestination)
-        state.accOverflow = Xyz ? static_cast<uint8_t>(state.accOverflow & ~destinationMask) : 0u;
+    src.store(words, destinationMask, accumulatorDestination, zeros, signs);
     return true;
 }
 
@@ -265,7 +336,8 @@ void Ps2VuFmacCalculateForm13(Ps2VuForm13Operation operation, bool accumulatorDe
     calculateFmacArithmetic<true>(state, state.right, arithmetic, 15u, false, accumulatorDestination);
 }
 
-bool Ps2VuFmacCalculate(uint32_t rawOpcode, Ps2VuFmacState &state)
+template<bool Direct, class Target>
+static __forceinline bool calculateMacro(uint32_t rawOpcode, Target &state)
 {
     const FmacHostEnvironment host;
     const unsigned function = rawOpcode & 63u;
@@ -311,16 +383,41 @@ bool Ps2VuFmacCalculate(uint32_t rawOpcode, Ps2VuFmacState &state)
         default: return false;
         }
     }
-    auto right = state.right;
-    if (broadcast >= 0)
-        right.fill(broadcast < 4 ? state.right[broadcast] : broadcast == 4 ? state.q : state.i);
-    host.enter();
-    if (mask == 15u && !cross && tryNormalFmacArithmetic(state, right, arithmetic, accumulatorDestination))
+    if constexpr (Direct)
+    {
+        RegisterFmac operands{state, rawOpcode, broadcast};
+        host.enter();
+        if (mask == 15u && !cross && tryNormalFmacArithmetic(operands, arithmetic, accumulatorDestination))
+            return true;
+        if (mask == 14u && tryNormalFmacArithmetic<true>(operands, arithmetic, accumulatorDestination, cross))
+            return true;
+        if (mask < 14u && tryNormalFmacArithmetic<false, true>(
+                operands, arithmetic, accumulatorDestination, false, mask))
+            return true;
+        return false;
+    }
+    else
+    {
+        auto right = state.right;
+        if (broadcast >= 0)
+            right.fill(broadcast < 4 ? state.right[broadcast] : broadcast == 4 ? state.q : state.i);
+        StateFmac operands{state, right};
+        host.enter();
+        if (mask == 15u && !cross && tryNormalFmacArithmetic(operands, arithmetic, accumulatorDestination))
+            return true;
+        if (mask == 14u && tryNormalFmacArithmetic<true>(operands, arithmetic, accumulatorDestination, cross))
+            return true;
+        if (mask < 14u && tryNormalFmacArithmetic<false, true>(
+                operands, arithmetic, accumulatorDestination, false, mask))
+            return true;
+        calculateFmacArithmetic(state, right, arithmetic, mask, cross, accumulatorDestination);
         return true;
-    if (mask == 14u && tryNormalFmacArithmetic<true>(state, right, arithmetic, accumulatorDestination, cross))
-        return true;
-    calculateFmacArithmetic(state, right, arithmetic, mask, cross, accumulatorDestination);
-    return true;
+    }
+}
+
+bool Ps2VuFmacCalculate(uint32_t rawOpcode, Ps2VuFmacState &state)
+{
+    return calculateMacro<false>(rawOpcode, state);
 }
 
 void Ps2Vu0Fmac(R5900Context *ctx, uint32_t rawOpcode)
@@ -334,6 +431,10 @@ void Ps2Vu0Fmac(R5900Context *ctx, uint32_t rawOpcode)
         throw ps2x::iop::research::UnimplementedService(message.str());
     };
     if (!ctx || (rawOpcode & 0xfe000000u) != 0x4a000000u) reject();
+    // Load straight from VF/ACC on the normal-exponent path. A rejection
+    // has published no register or flag and uses the existing scalar path.
+    if (calculateMacro<true>(rawOpcode, *ctx))
+        return;
     Ps2VuFmacState state;
     const unsigned fs = (rawOpcode >> 11u) & 31u, ft = (rawOpcode >> 16u) & 31u;
     const std::array<uint32_t, 4> vf0{0u, 0u, 0u, 0x3f800000u};
@@ -343,7 +444,7 @@ void Ps2Vu0Fmac(R5900Context *ctx, uint32_t rawOpcode)
     std::memcpy(&state.q, &ctx->vu0_q, 4);
     std::memcpy(&state.i, &ctx->vu0_i, 4);
     state.accOverflow = ctx->vu0_acc_overflow;
-    if (!Ps2VuFmacCalculate(rawOpcode, state)) reject();
+    if (!calculateMacro<false>(rawOpcode, state)) reject();
     const unsigned mask = (rawOpcode >> 21u) & 15u;
     const unsigned fd = (rawOpcode >> 6u) & 31u;
     const bool acc = (rawOpcode & 63u) >= 0x3cu;
@@ -367,6 +468,79 @@ void Ps2Vu0Fmac(R5900Context *ctx, uint32_t rawOpcode)
     ctx->vu0_mac_flags = state.mac;
     ctx->vu0_status = static_cast<uint16_t>((ctx->vu0_status & 0xff0u) |
         state.current | (state.sticky << 6u));
+}
+
+bool Ps2Vu0FmacColumnAllowed() noexcept
+{
+    return !ae3_frame_costs::config.enabled;
+}
+
+// Only run adjacent, validated VMULAx, VMADDAy, VMADDAz and VMADDw operations
+// as a unit. The caller must rule out any intervening observer or source change.
+static bool tryColumn(R5900Context &cpu, unsigned first, unsigned second, unsigned third, unsigned last) noexcept
+{
+    const unsigned right = (first >> 16) & 31u;
+    constexpr unsigned shape = 0xffe007ffu;
+    if ((first & shape) != 0x4be001bcu || (second & shape) != 0x4be000bdu ||
+        (third & shape) != 0x4be000beu || (last & 0xffe0003fu) != 0x4be0000bu ||
+        (((second ^ first) | (third ^ first) | (last ^ first)) & 0x1f0000u))
+        return false;
+
+    // E0 is signed zero. E96..157 inputs produce separately rounded products
+    // smaller than 2^62, all exact multiples of 2^-85. The four partial sums
+    // retain that grid on truncation and have magnitudes below 2^64. Thus
+    // neither exceptional exponents nor ACC saturation can occur in this chain.
+    __m128i rejected = _mm_setzero_si128();
+    const auto input = [&](unsigned index) {
+        const auto v = index ? _mm_castps_si128(cpu.vu0_vf[index]) : _mm_set_epi32(0x3f800000,0,0,0);
+        const auto mag = _mm_and_si128(v, _mm_set1_epi32(0x7fffffff));
+        const auto biased = _mm_add_epi32(mag, _mm_set1_epi32(0x50000000));
+        const auto outside = _mm_cmpgt_epi32(biased, _mm_set1_epi32(-0x61000001));
+        const auto dropped = _mm_and_si128(mag, outside);
+        rejected = _mm_or_si128(rejected, dropped);
+        return _mm_castsi128_ps(_mm_xor_si128(v, dropped));
+    };
+    const auto r = input(right);
+    const auto x = input((first >> 11) & 31u);
+    const auto y = input((second >> 11) & 31u);
+    const auto z = input((third >> 11) & 31u);
+    const auto w = input((last >> 11) & 31u);
+    if (_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpgt_epi32(rejected,_mm_set1_epi32(0x007fffff)))))
+        return false;
+
+    const FmacHostEnvironment host;
+    host.enter();
+    const auto a = _mm_mul_ps(x, _mm_shuffle_ps(r,r,0x00));
+    const auto b = _mm_add_ps(a, _mm_mul_ps(y, _mm_shuffle_ps(r,r,0x55)));
+    const auto c = _mm_add_ps(b, _mm_mul_ps(z, _mm_shuffle_ps(r,r,0xaa)));
+    const auto d = _mm_add_ps(c, _mm_mul_ps(w, _mm_shuffle_ps(r,r,0xff)));
+
+    const auto zero = _mm_setzero_ps();
+    const auto priorZero = _mm_or_ps(_mm_cmpeq_ps(c, zero),
+        _mm_or_ps(_mm_cmpeq_ps(a, zero), _mm_cmpeq_ps(b, zero)));
+    const unsigned priorSigns = _mm_movemask_ps(_mm_or_ps(c, _mm_or_ps(a,b)));
+    const unsigned signs = _mm_movemask_ps(d);
+    const unsigned zeros = _mm_movemask_ps(_mm_cmpeq_ps(d,zero));
+    const unsigned current = (zeros ? 1u : 0u) | (signs ? 2u : 0u);
+    const unsigned sticky = current | (_mm_movemask_ps(priorZero) ? 1u : 0u) | (priorSigns ? 2u : 0u);
+    constexpr uint8_t reverse[] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
+    const unsigned dest = (last >> 6) & 31u;
+    if (dest) cpu.vu0_vf[dest] = d;
+    cpu.vu0_acc = c;
+    cpu.vu0_acc_overflow = 0;
+    cpu.vu0_status = static_cast<uint16_t>((cpu.vu0_status & 0xff0u) | current | (sticky << 6u));
+    cpu.vu0_mac_flags = reverse[zeros] | (reverse[signs] << 4u);
+    return true;
+}
+
+void Ps2Vu0FmacColumn(R5900Context *cpu, unsigned a, unsigned b, unsigned c, unsigned d)
+{
+    if (cpu && !ae3_frame_costs::config.enabled && tryColumn(*cpu,a,b,c,d))
+        return;
+    Ps2Vu0Fmac(cpu,a);
+    Ps2Vu0Fmac(cpu,b);
+    Ps2Vu0Fmac(cpu,c);
+    Ps2Vu0Fmac(cpu,d);
 }
 
 // The numerical divide unit is shared with the console-validated EE SRT

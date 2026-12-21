@@ -26,6 +26,7 @@ TRANSLATION_FLAGS = (
     "--allow-vu0-fdiv-helper-calls",
     "--allow-ee-fpu-helper-calls",
     "--allow-vu0-float-helper-calls",
+    "--allow-vu0-fmac-column-calls",
 )
 
 

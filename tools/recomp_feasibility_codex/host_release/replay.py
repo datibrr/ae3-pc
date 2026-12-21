@@ -351,7 +351,7 @@ def replay(upstream, base_patches, output, reference=None, reference_root=None, 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path, required=True, help="Local PS2Recomp Git checkout with the pinned commit")
-    parser.add_argument("--base-patches", type=Path, help="Local directory with CLAUDE2 parts 1 and 2, default is base/ beside this script")
+    parser.add_argument("--base-patches", type=Path, help="Local directory with both base patch files, default is base/ beside this script")
     parser.add_argument("--out", type=Path, required=True, help="New output directory")
     parser.add_argument("--mapped-controller", action="store_true",
                         help="Apply the optional mapped-controller selection used by the hotplug preview")

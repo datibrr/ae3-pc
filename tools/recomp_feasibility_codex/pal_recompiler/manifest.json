@@ -2,7 +2,7 @@
   "upstream_commit": "2c5fbb9389e11dd95693385969490c9e8e6f57b4",
   "files": 296,
   "upstream_tree_sha256": "3842b03eb25646f650b2162688925fcfd189d2f632b63ebca9049fe6285c3b8e",
-  "admitted_tree_sha256": "4cceb0843bdd6cd94ef50441f7debc1774f1efcfe35e3b2a044fef38a68e3241",
+  "admitted_tree_sha256": "699e22b6483536c4b9f51f9cc365cdaeb3b13955009400990a8ab22d5d619379",
   "patches": [
     {
       "file": "body_ranges.patch",
@@ -63,6 +63,11 @@
       "file": "recompiler_ps2_float.patch",
       "location": "tools",
       "sha256_lf": "6e468913706cac4ba8516b8dcdefc2840c6e45d0436e6c8500811ee3c870f1e0"
+    },
+    {
+      "file": "recompiler_vu0_fmac_column.patch",
+      "location": "tools",
+      "sha256_lf": "1bb786f6b8f3644d0b6d81bb1aa8104a0f9e0552f827d57996e34380dcf913a7"
     }
   ],
   "changed_sources": {
@@ -104,7 +109,7 @@
     },
     "ps2xRecomp/src/lib/function_emitter.cpp": {
       "line_endings": "lf",
-      "sha256": "b5e34a32cf1f5936d35fae70787aecf1dce777d045dc8610b0f151230e53caf3"
+      "sha256": "99d1d33938fab2a287e4f6cc476aaeb44a9431eaaeac4ee71c8f71d761d74ff1"
     },
     "ps2xRecomp/src/lib/instruction_translator.cpp": {
       "line_endings": "crlf",
@@ -158,5 +163,5 @@
       "commit": "d5804fa488474830a47fbf9f3693048ec1e45589"
     }
   },
-  "previous_admitted_tool_sha256": "8fdf86b71c58f8e4cf084f12bd9b5400bcc9ede090962f1dbbf87d019d692a3a"
+  "previous_admitted_tool_sha256": "c69e7bc28f7570de8bc8466cf21d1d73085ae4e0411060ee34d896be072dec71"
 }

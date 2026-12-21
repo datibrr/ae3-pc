@@ -27,6 +27,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <vector>
+
+namespace presentation_storage
+{
+    void acquire(std::vector<uint8_t> &, size_t);
+}
 
 namespace
 {
@@ -341,7 +347,7 @@ namespace
                 }
                 PresentationFrame frame;
                 check(m_api.beginReadback(&frame.width,&frame.height));
-                frame.pixels.resize(size_t(frame.width)*frame.height*4);
+                presentation_storage::acquire(frame.pixels, size_t(frame.width)*frame.height*4);
                 setPresentationSource(frame,prepared);
                 m_pendingPresentation.emplace(std::move(frame));
                 return true;

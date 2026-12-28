@@ -49,6 +49,7 @@ if (m_unit == Unit::VU1 && maxCycles != 0u && ps2xVu1TimeModelBEnabled())
     uint64_t writtenDataChunks = allDataChunks;
     std::optional<ps2x::vu1::timing::State> fallbackTiming;
     bool usedMulSecondary = false;
+    bool reuseReset = false;
     uint16_t writtenVi = 0u;
     uint8_t writtenAcc = 0u;
     float expectedI = m_state.i;
@@ -302,7 +303,8 @@ if (m_unit == Unit::VU1 && maxCycles != 0u && ps2xVu1TimeModelBEnabled())
         // Another engine image must retain the complete data copy.
         constexpr bool verifiedRecorder = std::string_view{AE3_MICROVU_DLL_SHA256} ==
             "3db91369ee636de5de2fab95326782e51e72800698a620a69687297751ce4e73" ||
-            std::string_view{AE3_MICROVU_DLL_SHA256} == "6e3b1e4dad3cb3ab7f3eb5084148a1c6dc74670514674897a3bb88f637f06e65";
+            std::string_view{AE3_MICROVU_DLL_SHA256} == "6e3b1e4dad3cb3ab7f3eb5084148a1c6dc74670514674897a3bb88f637f06e65" ||
+            std::string_view{AE3_MICROVU_DLL_SHA256} == "d98c24d543be74c949883fd21f16c0d8eed187e2c57cfc8d6ebc5d59cbb5138c";
         const bool useStoreMask = verifiedRecorder && useFinal && !usedMulSecondary;
         if (useStoreMask)
             writtenDataChunks = 0u;
@@ -448,6 +450,7 @@ if (m_unit == Unit::VU1 && maxCycles != 0u && ps2xVu1TimeModelBEnabled())
                     static_cast<unsigned long long>(finalResult.summary.blocks), static_cast<unsigned long long>(finalResult.summary.pairs),
                     static_cast<unsigned long long>(finalResult.descriptorsBuilt));
         }
+        reuseReset = freshExecute && useFinal && !usedMulSecondary;
         if (!useFinal) ++totals.oldBPrograms;
         ++research_vu_time_model_b::counters.engineAdmissions;
     }
@@ -518,20 +521,25 @@ if (m_unit == Unit::VU1 && maxCycles != 0u && ps2xVu1TimeModelBEnabled())
         if (census)
             census->rememberCommit(vuData);
 #endif
-        clearVuResetField(m_flagPipeline);
-        clearVuResetField(m_fdiv);
-        clearVuResetField(m_efu);
-        clearVuResetField(m_storePipeline);
-        clearVuResetField(m_vfWritePipeline);
-        clearVuResetField(m_viWritePipeline);
-        clearVuResetField(m_accWritePipeline);
-        resetXgkickMetadata(m_xgkick);
-        clearVuResetField(m_vfReady);
-        clearVuResetField(m_viReady);
-        clearVuResetField(m_accReady);
-        clearVuResetField(m_vfLatestWrite);
-        clearVuResetField(m_viLatestWrite);
-        clearVuResetField(m_accLatestWrite);
+        // execute() reset these queues before entering run(). Final works
+        // in private storage. No interpreter step has run on this branch.
+        if (!reuseReset)
+        {
+            clearVuResetField(m_flagPipeline);
+            clearVuResetField(m_fdiv);
+            clearVuResetField(m_efu);
+            clearVuResetField(m_storePipeline);
+            clearVuResetField(m_vfWritePipeline);
+            clearVuResetField(m_viWritePipeline);
+            clearVuResetField(m_accWritePipeline);
+            resetXgkickMetadata(m_xgkick);
+            clearVuResetField(m_vfReady);
+            clearVuResetField(m_viReady);
+            clearVuResetField(m_accReady);
+            clearVuResetField(m_vfLatestWrite);
+            clearVuResetField(m_viLatestWrite);
+            clearVuResetField(m_accLatestWrite);
+        }
         m_nextWriteSequence = 0u;
         m_efuResourceReady = 0u;
         m_workingClip = m_state.clip;

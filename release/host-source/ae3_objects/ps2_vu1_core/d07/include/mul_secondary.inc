@@ -48,7 +48,9 @@ namespace ae3::microvu
         if (lastCode.size() != size || std::memcmp(code, lastCode.data(), size) != 0)
         {
             lastCode.assign(code, code + size);
-            supported = Api::sha256Hex(lastCode) == AE3_MUL_SECONDARY_CODE_SHA256;
+            const auto signature = Api::sha256Hex(lastCode);
+            supported = signature == AE3_MUL_SECONDARY_CODE_SHA256 ||
+                        signature == "26fae5a6b64f6f675739a92416e9814ba8e7b9b5b36c33defb5acf1ba2187169";
         }
         return supported;
     }

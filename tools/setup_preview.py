@@ -14,7 +14,7 @@ TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 from release.file_access import write_atomic
 from release.package_identity import (
-    BUILD_ID_FIELD, RUNTIME_ID_FIELD, is_reparse_point, outdated_installation,
+    BUILD_ID_FIELD, RUNTIME_ID_FIELD, has_backup_card, is_reparse_point, outdated_installation,
     read_package_identity, require_build_id, require_installed_identity, update_backup,
 )
 from recomp_release_preflight import (
@@ -108,10 +108,21 @@ def copy_profile_card(card, staging):
         os.fsync(target.fileno())
 
 
+def installation_card(output):
+    """Keep the CLI and the final installation swap protected even without the launcher."""
+    card = restored_card(output)
+    if card is None and has_backup_card(output):
+        raise FileExistsError(
+            f"Gesicherter Spielstand in {output.name}.before-… gefunden. "
+            f"Bitte die gewünschte slot0.ps2 nach {output / 'profile'} kopieren "
+            "oder für einen Neustart einen leeren Installationsordner verwenden.")
+    return card
+
+
 def publish_installation(staging, output, backup, rename):
     if restored_card(backup) is not None:
         raise FileExistsError(f"Die Sicherung der Speicherkarte ist bereits vorhanden: {backup}")
-    if restored_card(output) is None:
+    if installation_card(output) is None:
         rename(staging, output)
         return
     # Keep the original outside TemporaryDirectory so an interrupted rename can be recovered.
@@ -146,10 +157,19 @@ def publish_update(staging, output, expected, rename):
         if card is not None:
             copy_profile_card(card, staging)
         if previous == output:
+            original = output.lstat()
             rename(output, backup)
         try:
             rename(staging, output)
         except OSError as error:
+            if previous == output and not os.path.lexists(output):
+                try:
+                    if not os.path.samestat(original, backup.lstat()):
+                        raise OSError("Die Sicherung wurde beim Update ausgetauscht.")
+                    rename(backup, output)
+                except OSError as rollback:
+                    raise OSError(f"Einrichtung fehlgeschlagen ({error}). Sicherung prüfen: {backup} ({rollback})") from rollback
+                raise
             raise OSError(f"Einrichtung fehlgeschlagen ({error}). Die vorherige Installation liegt unter {backup}.") from error
 
 
@@ -169,7 +189,7 @@ def install(iso_path, runtime_root, output, *, expected_build_id=None, runtime_i
             if restored_card(output) is not None:
                 raise FileExistsError(f"Im Spielordner und in der Sicherung liegt eine Speicherkarte: {backup}")
             rename_when_released(backup, output)
-        restored_card(output)
+        installation_card(output)
 
     runtime_root = require_runtime_template(runtime_root)
     check_crt(runtime_root)
@@ -274,7 +294,7 @@ def main(argv=None):
                 print(f"{verify(output)} Paketdateien geprüft.")
                 return 0
         else:
-            restored_card(output)
+            installation_card(output)
             runtime_root = require_runtime_template(args.runtime_root)
             iso_path = args.iso if args.iso is not None else choose_iso()
             if iso_path is None:
@@ -283,7 +303,13 @@ def main(argv=None):
             print(f"{count} Paketdateien eingerichtet und geprüft.")
             if args.prepare_only:
                 return 0
+        # A launcher-only update can keep an older executable. Report the package we just checked.
+        release_version = None
+        if identity:
+            from release.launcher_updates import VERSION
+            release_version = VERSION.removeprefix("v")
         return launch(output, args.minutes, prepare_only=False, no_card=False, muted=False,
+                      release_version=release_version,
                       resolution_scale=args.resolution_scale, capture_pad=args.capture_pad,
                       controller_slot=args.controller_slot, controller_guid=args.controller_guid,
                       input_bindings=args.input_bindings, launcher_ui=args.launcher_ui,

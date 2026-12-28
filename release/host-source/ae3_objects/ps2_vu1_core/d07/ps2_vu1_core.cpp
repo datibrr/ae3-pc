@@ -2687,7 +2687,7 @@ namespace ps2x::research::vu0
 
 namespace
 {
-    thread_local VU1Interpreter *freshVu0Scheduler = nullptr;
+    thread_local VU1Interpreter *freshSchedulerOwner = nullptr;
 }
 
 VU1Interpreter::StopReason VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
@@ -2714,8 +2714,8 @@ VU1Interpreter::StopReason VU1Interpreter::execute(uint8_t *vuCode, uint32_t cod
     m_state.vf[0][1] = 0.0f;
     m_state.vf[0][2] = 0.0f;
     m_state.vf[0][3] = 1.0f;
-    if (m_unit == Unit::VU0)
-        freshVu0Scheduler = this;
+    // One call only. resume() never arms a ticket.
+    freshSchedulerOwner = this;
     return run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
 }
 
@@ -2740,10 +2740,10 @@ VU1Interpreter::StopReason VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSiz
                          uint8_t *vuData, uint32_t dataSize,
                          GS &gs, PS2Memory *memory, uint32_t maxCycles)
 {
-    const bool freshScheduler = m_unit == Unit::VU0 && freshVu0Scheduler == this;
+    const bool freshExecute = freshSchedulerOwner == this;
+    freshSchedulerOwner = nullptr;
+    const bool freshScheduler = m_unit == Unit::VU0 && freshExecute;
     const uint32_t entryPc = m_state.pc;
-    if (freshScheduler)
-        freshVu0Scheduler = nullptr;
     const bool idlePrefix = m_unit == Unit::VU1 && research_vu_idle_prefix::owner == this;
     const auto prefixBoundary = [&]()
     {

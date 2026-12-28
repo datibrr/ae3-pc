@@ -193,6 +193,7 @@ struct Snapshot
         group(110, 130, "all_hint_books");
         group(130, 133, "all_rc_bodies");
         group(133, 136, "all_minigames");
+        group(136, 156, "all_scene_books");
         group(156, 176, "all_diaries");
         group(176, 226, "all_music_cds");
         group(226, 229, "all_dance_tracks");
@@ -208,7 +209,18 @@ struct Session
     bool baselinePending = true;
     Session()
     {
-        rl_ach_set_info("ae3-pc", "0.2.0-beta.1");
+        constexpr size_t capacity = 48; // Includes the terminator in the SDK version field.
+#ifdef _WIN32
+        char version[capacity]{};
+        size_t length = 0;
+        if (getenv_s(&length, version, sizeof(version), "AE3_RELEASE_VERSION") != 0)
+            version[0] = '\0';
+#else
+        const char *version = std::getenv("AE3_RELEASE_VERSION");
+        if (version && std::strlen(version) >= capacity)
+            version = nullptr;
+#endif
+        rl_ach_set_info("ae3-pc", version);
         rl_ach_init("", nullptr, nullptr);
     }
     ~Session()

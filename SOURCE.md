@@ -1,8 +1,6 @@
 # Source for Ape Escape 3 PC
 
-This repository contains the port sources for Windows v0.2.4. The source files shared with the Windows ZIP retain their package paths and contents.
-
-Windows ZIP SHA-256 `bf8802d9e75bcd06bcae3149518ea97e300944eb2c7ab5ca72505c4d4d9edd4e`.
+This repository contains the port sources for Windows v0.2.5. The source files shared with the Windows ZIP retain their package paths and contents.
 
 | Component | Source |
 | --- | --- |
@@ -14,7 +12,7 @@ Windows ZIP SHA-256 `bf8802d9e75bcd06bcae3149518ea97e300944eb2c7ab5ca72505c4d4d9
 
 ## Building the Windows game
 
-Use the extracted [Windows release ZIP](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.4) for setup. It includes the PAL address tables, four additional PAL metadata files, two vector code templates, the pinned upstream tree, prebuilt tools and the Python runtime. Setup checks its inputs against `ae3-build-inputs.json`. The GitHub source archive alone cannot run setup.
+Use the extracted [Windows release ZIP](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.5) for setup. It includes the PAL address tables, four additional PAL metadata files, two vector code templates, the pinned upstream tree, prebuilt tools and the Python runtime. Setup checks its inputs against `ae3-build-inputs.json`. The GitHub source archive alone cannot run setup.
 
 The [Windows build script](tools/release/build_from_iso.py) runs 13 steps in this version. Steps 1 to 7 prepare the game sources and build the runtime and interface. Step 8 compiles the game code. Step 9 [optimizes 200 frequently used units](tools/release/ee_hot.py) from a [fixed list](tools/release/ee_hot.json). Step 10 links the executable. Steps 11 to 13 collect licenses, assemble the runtime and check the result.
 

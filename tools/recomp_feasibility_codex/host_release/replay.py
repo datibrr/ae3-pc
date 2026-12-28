@@ -186,6 +186,7 @@ def replay(upstream, base_patches, output, reference=None, reference_root=None, 
     native_gs_path_sources = {}
     native_disc_path_sources = {}
     background_controller_sources = {}
+    vu1_return_sources = {}
     path2_local_copy_sources = {}
     if mapped_controller and without_static_vu1:
         direct = manifest["form13_direct_entry"]
@@ -300,6 +301,15 @@ def replay(upstream, base_patches, output, reference=None, reference_root=None, 
         for name, stamp in background_controller_sources.items():
             check((output / name).read_bytes(), stamp, name)
 
+        vu1_return = manifest["vu1_return"]
+        for name, stamp in vu1_return["before"].items():
+            check((output / name).read_bytes(), stamp, name)
+        patch = vu1_return["patch"]
+        apply(patch, HERE / patch["path"], output, environment)
+        vu1_return_sources = vu1_return["after"]
+        for name, stamp in vu1_return_sources.items():
+            check((output / name).read_bytes(), stamp, name)
+
     tty = manifest["release_deci2_tty"]
     target = output / tty["source"]
     check(target.read_bytes(), tty["before"], target)
@@ -314,7 +324,8 @@ def replay(upstream, base_patches, output, reference=None, reference_root=None, 
               + bool(launcher_pause_sources) + bool(live_input_sources) + bool(display_sources)
               + bool(path2_local_copy_sources) + bool(display_correction_sources)
               + bool(native_elf_path_sources) + bool(native_gs_path_sources)
-              + bool(native_disc_path_sources) + bool(background_controller_sources) + bool(tty_sources))
+              + bool(native_disc_path_sources) + bool(background_controller_sources) + bool(vu1_return_sources)
+              + bool(tty_sources))
     result = dict(complete=True, layers=layers, verified=verified, dll_path_sources=dll_path_sources,
                   raw8_host_sources=raw8["sources"],
                   scratchpad_direct={scratchpad["source"]: stamps["after"]},
@@ -338,6 +349,7 @@ def replay(upstream, base_patches, output, reference=None, reference_root=None, 
                   native_disc_path_sources=native_disc_path_sources,
                   path2_local_copy_sources=path2_local_copy_sources,
                   background_controller_sources=background_controller_sources,
+                  vu1_return_sources=vu1_return_sources,
                   tty_sources=tty_sources,
                   vu1_core_definition=manifest["without_static_vu1_definition"] if without_static_vu1 else None,
                   regenerate_form13=base_form13["regenerate"] if form13_source_required else None,

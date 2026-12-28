@@ -963,7 +963,7 @@ def repository_guest_lock():
 def launch(root, minutes, prepare_only, no_card, muted, *, resolution_scale=None, capture_pad=False,
            replay_pad=False, controller_slot="auto", controller_guid=None, input_bindings=None,
            launcher_ui=False, live_input_bindings=None, target_fps=50, vsync=False, show_stats=False,
-           background_controller=False):
+           background_controller=False, release_version=None):
     """Start from the staged installation using only its relative inputs.
 
     A recorded pad tape replaces the controller only when the caller asks for it
@@ -1081,6 +1081,8 @@ def launch(root, minutes, prepare_only, no_card, muted, *, resolution_scale=None
         profile.update(private_card((seed, digest), session, sandbox, card))
         work_card = Path(card["private_card"]["work_copy"])
     env.update(profile, TEMP=str(sandbox / "temp"), TMP=str(sandbox / "temp"))
+    if release_version and (env.get("RL_SESSION") or env.get("RL_ACH_TEST")):
+        env["AE3_RELEASE_VERSION"] = release_version
     journal = sandbox / "runner.jsonl"
     timer_args = [NO_TIME_LIMIT] if minutes is None else ["--budget-ms", str(minutes * 60_000)]
     command = [str(runner), "--elf", str(elf), "--cd-root", str(package_path(root, "disc")),

@@ -7,13 +7,16 @@ sich mit --resume fortsetzen. --dry-run zeigt alle Befehle, ohne etwas auszufüh
 """
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+import errno
 from hashlib import file_digest
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -147,6 +150,18 @@ def python(script, *args, isolated=False):
     return [sys.executable, *(("-I",) if isolated else ()), "-B", "-X", "utf8", str(script), *map(str, args)]
 
 
+def retry_access(operation, *args, attempts=10):
+    """Retry one read or staged copy, never the setup or compiler."""
+    try:
+        return retry_locked(operation, *args, attempts=attempts)
+    except PermissionError as error:
+        # Windows CRT open() can report EACCES without a Win32 sharing code.
+        if os.name != "nt" or error.errno != errno.EACCES or getattr(error, "winerror", None) is not None:
+            raise
+    time.sleep(0.25)
+    return operation(*args)
+
+
 def read_json(path):
     return json.loads(path.read_bytes())
 
@@ -154,7 +169,9 @@ def read_json(path):
 def complete_json(path, *artifacts):
     def check():
         try:
-            return read_json(path).get("complete") is True and all(item.is_file() for item in artifacts)
+            return retry_access(read_json, path).get("complete") is True and all(item.is_file() for item in artifacts)
+        except PermissionError:
+            raise
         except (OSError, ValueError, AttributeError):
             return False
     return check
@@ -404,6 +421,8 @@ def plan_steps(cfg, vs_install=VS_BUILD_TOOLS):
     hot = hot_enabled(cfg)
     hot_options = ["--hot", work / "ee-hot"] if hot else []
     host_options = ["--optimize-host"] if hot else []
+    if hot and cfg.package_build_id and cfg.work == WORK:
+        host_options.append("--reuse-previous")
 
     def write_license_inputs():
         inputs = dict(tools=CODEX, host_receipt=work / "host/receipt.json", link_receipt=work / "link/receipt.json",
@@ -514,26 +533,98 @@ def save_state(path, state):
     write_atomic(path, json.dumps(state, indent=2) + "\n")
 
 
+def directory_id(path):
+    try:
+        info = retry_locked(path.lstat)
+    except FileNotFoundError:
+        return None
+    if (not stat.S_ISDIR(info.st_mode) or not info.st_ino
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise BuildError(f"Kein eindeutig erkennbarer Bauordner: {path}")
+    return [info.st_dev, info.st_ino]
+
+
+def save_transfer_state(path, state):
+    # Flush the handoff before renaming the only current build.
+    save_state(path, state)
+    with retry_locked(path.open, "r+b") as stream:
+        os.fsync(stream.fileno())
+
+
+def publish_update(work, pending, state, resume):
+    # Publish a complete state before moving the old tree. No directory search on recovery.
+    pending_id = directory_id(pending)
+    current_id = directory_id(work)
+    if pending_id is None:
+        if resume or current_id is None:
+            raise BuildError("Der bisherige Bau ist nicht mehr verfügbar.")
+        target = backup_name(work)
+        with TemporaryDirectory(dir=work.parent, prefix=".ae3-", ignore_cleanup_errors=True) as tmp:
+            stage = Path(tmp)
+            state.update(ee_previous=target.name, ee_transfer=[current_id, directory_id(stage)])
+            save_transfer_state(stage / STATE_FILE, state)
+            retry_locked(stage.rename, pending)
+    else:
+        path = pending / STATE_FILE
+        info = retry_locked(path.lstat)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or retry_locked(lambda: list(pending.iterdir())) != [path]):
+            raise BuildError(f"Unerwartete Dateien im vorbereiteten Bau: {pending}")
+        saved = retry_access(read_json, path)
+        name = saved.get("ee_previous") if isinstance(saved, dict) else None
+        if (not isinstance(name, str) or not re.fullmatch(re.escape(work.name) + r"\.abgebrochen-[1-9][0-9]{0,2}", name)
+                or saved.get("schema") != 1 or saved.get("completed") != []):
+            raise BuildError(f"Unbekannter vorbereiteter Bau: {pending}")
+        target = work.with_name(name)
+        source_id = current_id if current_id is not None else directory_id(target)
+        if (source_id is None or saved.get("ee_transfer") != [source_id, pending_id]
+                or (current_id is not None and directory_id(target) is not None)):
+            raise BuildError("Die Ordner des unterbrochenen Updates haben sich geändert.")
+        state.update(ee_previous=name, ee_transfer=saved["ee_transfer"])
+        if state != saved:
+            if resume:
+                raise BuildError("Das unterbrochene Update gehört zu anderen Eingaben.")
+            # A different ISO or package was explicitly chosen. Never carry old step results.
+            with TemporaryDirectory(dir=work.parent, prefix=".ae3-", ignore_cleanup_errors=True) as tmp:
+                replacement = Path(tmp) / STATE_FILE
+                save_transfer_state(replacement, state)
+                retry_locked(replacement.replace, path)
+
+    if current_id is not None:
+        if directory_id(work) != current_id or directory_id(target) is not None:
+            raise BuildError("Der bisherige Bau oder sein Sicherungsziel hat sich geändert.")
+        retry_locked(work.rename, target)
+    if ([directory_id(target), directory_id(pending)] != state["ee_transfer"]
+            or directory_id(work) is not None):
+        raise BuildError("Der gesicherte Bau stimmt nicht mit dem Vorgänger überein.")
+    retry_locked(pending.rename, work)
+    return state
+
+
 def open_state(cfg, resume, fresh=False):
     path = cfg.work / STATE_FILE
-    if not resume:
-        parked = None
-        if cfg.work.exists() and fresh:
-            # Der Launcher bietet "neu bauen" und andere ISO-Abbilder an: der alte Bau wird nur beiseitegelegt.
-            parked = set_aside(cfg.work)
-        if cfg.work.exists():
-            raise BuildError(f"Unter {cfg.work} liegt bereits ein Bau. Mit --resume fortsetzen "
-                             "oder den Ordner selbst entfernen.")
-        cfg.work.mkdir(parents=True)
+    pending = cfg.work.with_name(cfg.work.name + ".pending")
+    transfer = cfg.reuse_ee and not cfg.grouped_ee
+    interrupted = directory_id(pending) is not None
+    if interrupted and (not transfer or not (fresh or resume)):
+        raise BuildError("Ein unterbrochenes Update muss zuerst fortgesetzt werden.")
+    if not resume or interrupted:
         state = dict(schema=1, **identity(cfg), completed=[])
-        if cfg.reuse_ee and parked and not cfg.grouped_ee:
-            state["ee_previous"] = parked.name
         if cfg.grouped_ee:
             state["grouped_ee"] = True
         if cfg.pal_hud_anchors:
             state["pal_hud_anchors"] = True
         if hot_enabled(cfg):
             state["hot_ee"] = True
+        if interrupted or (transfer and fresh and cfg.work.exists()):
+            return publish_update(cfg.work, pending, state, resume)
+        if cfg.work.exists() and fresh:
+            set_aside(cfg.work)
+        if cfg.work.exists():
+            raise BuildError(f"Unter {cfg.work} liegt bereits ein Bau. Mit --resume fortsetzen "
+                             "oder den Ordner selbst entfernen.")
+        cfg.work.mkdir(parents=True)
         save_state(path, state)
         return state
     if not path.is_file():
@@ -553,20 +644,34 @@ def open_state(cfg, resume, fresh=False):
     return state
 
 
-def set_aside(output):
+def backup_name(output):
     for index in range(1, 1000):
         target = output.with_name(f"{output.name}.abgebrochen-{index}")
-        if not target.exists():
-            retry_locked(output.rename, target)
+        if not os.path.lexists(target):
             return target
     raise BuildError(f"Zu viele abgebrochene Versuche neben {output}.")
 
 
-def resumable_compile(output):
+def set_aside(output):
+    target = backup_name(output)
+    retry_locked(output.rename, target)
+    return target
+
+
+def resumable_compile(output, *, preparing=False):
     try:
-        report = read_json(output / "report.json")
+        report = retry_access(read_json, output / "report.json")
+        # Configuration alone leaves a Ninja tree but no compiled work. Retry the
+        # interrupted import only when this driver recorded its start.
+        if (preparing and report.get("prepared") is True and report.get("errors") == []
+                and (report.get("complete") is True or "exit_code" not in report)
+                and report.get("compiled") is False and len(report["runs"]) == 1
+                and not (output / "compile.log").exists() and not any(output.glob("resume-*"))):
+            return False
         return (report.get("generator") == "Ninja" and report["runs"][0]["exit_code"] == 0
                 and all((output / name).is_file() for name in ("build/build.ninja", "build/CMakeCache.txt")))
+    except PermissionError:
+        raise
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         return False
 
@@ -591,13 +696,17 @@ def check_package_mode(cfg):
 def hot_complete(ee_build, out):
     def check():
         try:
+            if out.resolve(strict=True) != out:
+                return False
             import ee_hot
             report = ee_hot.checked_report(ee_build)
             linker = Path(report["compiler_sdk_paths"]["compiler"]).with_name("link.exe")
             return len(ee_hot.verified(ee_build, out, report, linker)) == 200
-        except (OSError, ValueError, KeyError, TypeError):
+        except PermissionError:
+            raise
+        except (FileNotFoundError, NotADirectoryError, ValueError, KeyError, TypeError, AttributeError):
             return False
-    return check
+    return lambda: retry_access(check)
 
 
 def host_compiler_changed(cfg, step, env):
@@ -695,27 +804,331 @@ def tail(log, lines=30, *, start=0):
     return "\n".join(text.splitlines()[-lines:])
 
 
+# Fingerprint of the inputs needed to generate this exact PAL source set.
+SOURCE_INPUTS = "06e6ee3ac8e87909a927e836f3cdf4adcbd52dfc05bae2c0627bd84b3fcd44bc"
+
+
+def previous_sources(cfg, state):
+    if (not cfg.reuse_ee or not cfg.package_build_id or cfg.work != WORK
+            or cfg.grouped_ee or cfg.pal_hud_anchors or not state.get("ee_previous")):
+        return None
+    import ee_reuse
+    from release.package_identity import BUILD_INPUTS, build_id_from_files
+
+    try:
+        parked = ee_reuse.predecessor(cfg.work, state["ee_previous"])
+        old = read_json(parked / STATE_FILE)
+        if (old.get("schema") != 1 or old.get("pal_hud_anchors") or old.get("grouped_ee")
+                or not isinstance(old.get("completed"), list) or "ee-kompilierung" not in old["completed"]):
+            return None
+        files = read_json(PROJECT / BUILD_INPUTS)["files"]
+        if build_id_from_files(files) != cfg.package_build_id:
+            return None
+        # The full package has passed preflight. Changes to the graphics DLL
+        # or the host archive alone do not affect translation.
+        host = "tools/recomp_feasibility_codex/host_release/"
+        prefixes = ("external/", "tools/recomp_feasibility_codex/", "python/", "prebuilt/")
+        helpers = {"tools/import_disc.py", "tools/release/file_access.py"}
+        recipes = {host + "replay.py", host + "manifest.json", host + "runtime/manifest.json",
+                   "prebuilt/" + PREBUILT_MANIFEST}
+        inputs = {k: v for k, v in files.items()
+                  if (k in helpers or k.startswith(prefixes))
+                  and k not in recipes and not k.startswith(host + "patches/")}
+        inputs["prebuilt/" + RECOMPILER] = cfg.recompiler_sha256
+        if build_id_from_files(inputs) == SOURCE_INPUTS:
+            return parked.name
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+        pass
+    return None
+
+
+def resume_sources_ok(cfg):
+    """Check the published PAL tree only when resuming a standard package."""
+    if not cfg.package_build_id or cfg.work != WORK or not hot_enabled(cfg):
+        return True
+    from host_release import prepare_ee_sources as ee
+
+    root = cfg.work / "ee-sources"
+    generated = root / "final/generated"
+    try:
+        result = retry_locked(read_json, root / "result.json")
+        if (result.get("complete") is not True or result.get("assembly_report_sha256") != ee.ASSEMBLY
+                or generated.resolve(strict=True) != generated
+                or sha256(root / "disc-input/local/game/SCES_536.42") != ee.ELF_SHA256
+                or sha256(root / "recompiler/build/ps2xRecomp/ps2_recomp.exe") != cfg.recompiler_sha256):
+            return False
+        report = ee.checked_bytes(root / "final/report.json", ee.REPORT_SIZE, ee.ASSEMBLY)
+        files = json.loads(report)["source_files"]
+        if len(files) != ee.FILE_COUNT or {p.name for p in generated.iterdir()} != files.keys():
+            return False
+        for name, spec in files.items():
+            ee.checked_bytes(generated / name, spec["bytes"], spec["sha256"])
+    except ee.PreviousSourceError as exc:
+        # A sharing or device error is not evidence that the files need replacing.
+        if isinstance(exc.__cause__, OSError) and not isinstance(exc.__cause__, FileNotFoundError):
+            raise exc.__cause__ from None
+        return False
+    except (FileNotFoundError, NotADirectoryError, ValueError, RuntimeError, AttributeError):
+        return False
+    return True
+
+
+def resume_host_ok(cfg, step, env):
+    """Check the inputs used by the linker and license staging before skipping their producer."""
+    from host_release.runtime import build_host_archive as host
+    roots = {"BASE": cfg.host_source, "LOOKUPS": cfg.work / "lookups", "VU0": cfg.work / "vu0"}
+    recipe = read_json(HOST / "runtime/manifest.json")
+    out = step.output
+    try:
+        if step.name == "ee-makros":
+            from host_release.prepare_ee_macros import COMPACT_SHA
+            return (read_json(out / "report.json").get("complete") is True
+                    and sha256(out / "ps2_runtime_macros.h") == COMPACT_SHA)
+        if step.name != "hostarchiv":
+            prefix = "VU0:" if step.name == "vu0" else "LOOKUPS:"
+            return (read_json(out / "report.json").get("complete") is True
+                    and all(sha256(host.resolve(roots, name)) == pin
+                            for name, pin in recipe["files"] if name.startswith(prefix)))
+
+        import ee_hot
+        record = read_json(out / "receipt.json")
+        archive = out / "ae3_research_runtime.lib"
+        path = {key.upper(): value for key, value in env.items()}.get("PATH", "")
+        compiler = shutil.which("cl.exe", path=path)
+        if (record.get("complete") is not True or record.get("archive_order_checked") is not True
+                or record.get("optimized_host") != sorted(host.OPTIMIZED_UNITS)
+                or not compiler or record.get("toolset") != ee_hot.toolset(Path(compiler))
+                or record.get("archive") != {"path": str(archive), "bytes": archive.stat().st_size,
+                                              "sha256": sha256(archive)}
+                or len(recipe["members"]) != 59 or len(record["objects"]) != 59):
+            return False
+        for key, name in (("microvu_primary", MICROVU_PRIMARY), ("microvu_secondary", MICROVU_SECONDARY)):
+            dll = cfg.prebuilt / name
+            if (Path(record[key]["path"]) != dll or record[key]["bytes"] != dll.stat().st_size
+                    or record[key]["sha256"] != sha256(dll)):
+                return False
+        for index, (member, row) in enumerate(zip(recipe["members"], record["objects"], strict=True)):
+            folder = out / "obj" / f"{index:02}"
+            name, pin = recipe["files"][member["source"]]
+            source = host.resolve(roots, name)
+            if (row["member"] != member["member"] or sha256(folder / member["member"]) != row["sha256"]
+                    or Path(read_json(folder / "includes.json")["Data"]["Source"]) != source
+                    or sha256(source) != pin):
+                return False
+        return True
+    except (FileNotFoundError, NotADirectoryError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return False
+
+
+# Saved atomically with the completed prefix, consulted only inside that prefix.
+OUTPUT_PROOFS = {
+    "runner-objekte": "receipt.json",
+    "ui-archive": "receipt.json",
+    "link": "receipt.json",
+    "lizenzen": "source-components.json",
+    "laufzeitvorlage": "ae3-runtime-inputs.json",
+}
+
+
+def resume_outputs_ok(cfg, step, state):
+    """Check completed outputs at their producer before continuing a packaged build."""
+    import recomp_release_preflight as runtime
+    out = step.output
+    work = cfg.work
+
+    def matches(path, record):
+        return (Path(record["path"]) == path and path.resolve(strict=True) == path
+                and path.stat().st_size == record["bytes"] and sha256(path) == record["sha256"])
+
+    try:
+        receipt = out / OUTPUT_PROOFS[step.name]
+        if (out.resolve(strict=True) != out or receipt.resolve(strict=True) != receipt
+                or sha256(receipt) != state["output_proofs"][step.name]):
+            return False
+        if step.name == "laufzeitvorlage":
+            manifest = runtime.verified_runtime_manifest(out)
+            runner = read_json(work / "link/receipt.json")["executable"]
+            return (manifest.get("package_build_id") == cfg.package_build_id
+                    and manifest["runtime_environment"] == runtime.runtime_profile(read_json(HOST / "preview_profile.json"))
+                    and manifest["files"][runtime.STARTER]["sha256"] == sha256(TOOLS / "recomp_release_preflight.py")
+                    and manifest["files"][runtime.EXE]["sha256"] == runner["sha256"]
+                    and manifest["files"]["runtime/licenses/source-components.json"]["sha256"]
+                    == sha256(work / "licenses/source-components.json"))
+
+        if step.name == "lizenzen":
+            record = read_json(receipt)
+            files = {row["path"]: row for row in record["files"]}
+            present = set()
+            pending = [out]
+            while pending:
+                for path in pending.pop().iterdir():
+                    if path.resolve(strict=True) != path:
+                        return False
+                    if path.is_dir():
+                        pending.append(path)
+                    else:
+                        present.add(path.relative_to(out).as_posix())
+            if (record["schema"] != 1 or len(files) != len(record["files"])
+                    or set(files) != present - {receipt.name} or "ffmpeg/source.json" not in files):
+                return False
+            runtime.verify_files(out, files)
+            rows = {runtime.EXE: work / "link" / Path(runtime.EXE).name,
+                    "runtime/licenses/source-components.json": receipt,
+                    "runtime/licenses/ffmpeg/source.json": out / "ffmpeg/source.json"}
+            for name in (GS_DLL, MICROVU_PRIMARY, MICROVU_SECONDARY):
+                rows["runtime/" + Path(name).name] = cfg.prebuilt / name
+            for name in REQUIRED_PREBUILT:
+                if name.startswith(FFMPEG_BIN + "/") and name.endswith(".dll"):
+                    rows["runtime/" + Path(name).name] = cfg.prebuilt / name
+            runtime.check_source_dll_receipts(rows)
+            exe = read_json(work / "link/receipt.json")["executable"]
+            return record["runner"] == {"name": Path(runtime.EXE).name, "bytes": exe["bytes"], "sha256": exe["sha256"]}
+
+        record = read_json(receipt)
+        if record["complete"] is not True:
+            return False
+        if step.name == "runner-objekte":
+            files = {row["object"]: row["sha256"] for row in record["objects"]}
+            return (len(files) == len(record["objects"]) and files.keys() == set(OPTIONAL_PREBUILT["runner-objects"])
+                    and all(sha256(out / name) == pin for name, pin in files.items()))
+        if step.name == "ui-archive":
+            return all(sha256(out / name) == record["archives"][name]["sha256"]
+                       for name in OPTIONAL_PREBUILT["ui"] if name != "receipt.json")
+
+        # Use the same fixed component paths as the linker, never a path from the receipt.
+        from host_release.link_windows import MPEG2_LIBRARIES
+        entry = (cfg.prebuilt if "runner-objects" in cfg.prebuilt_groups else work) / "runner-objects"
+        ui = (cfg.prebuilt if "ui" in cfg.prebuilt_groups else work) / "ui"
+        components = [*(entry / name for name in OPTIONAL_PREBUILT["runner-objects"]),
+                      work / "host/ae3_research_runtime.lib", cfg.prebuilt / "iop/ae3_research_iop.lib",
+                      *(ui / name for name in OPTIONAL_PREBUILT["ui"] if name != "receipt.json"),
+                      *(cfg.prebuilt / FFMPEG_BIN / (name + ".lib") for name in MPEG2_LIBRARIES)]
+        if (TOOLS / "recomp_achievements/upstream/SOURCE.txt").is_file():
+            components.extend([out / "achievements/ae3_achievements.lib", out / "achievements/sdk/rl_achievements.lib"])
+        return (step.name == "link" and matches(work / "ee-hot/receipt.json", record["optimized_ee"])
+                and matches(work / "ee-build/report.json", record["ee_build"])
+                and matches(work / "ee-build/build/build.ninja", record["ninja"])
+                and matches(out / Path(runtime.EXE).name, record["executable"])
+                and len(components) == len(record["components"])
+                and all(matches(p, row) for p, row in zip(components, record["components"])))
+    except (FileNotFoundError, NotADirectoryError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return False
+
+
+def completed_ee_ok(out, state, jobs, env):
+    """A rewind before the EE step can leave a completed tree. Never let Ninja bless a damaged one."""
+    import ee_hot
+    import ee_reuse
+    import stat
+    from hashlib import sha256 as digest
+    try:
+        ee_hot.checked_report(out)
+        if "ee_pin" not in state:
+            # Preserve the existing completed but non-reusable mode. Never mint a pin here.
+            return (out / "build/build.ninja").stat().st_size > 0
+        pin = state["ee_pin"]
+        receipt = out / ee_reuse.RECEIPT
+        info = receipt.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or out.resolve(strict=True) != out or sha256(receipt) != pin):
+            return False
+        profile = ee_reuse.profile(out, True, jobs, parent_env=env)
+        files = ee_reuse.artifacts(out, profile)
+        expected = json.dumps([1, profile, files], sort_keys=True).encode()
+        return digest(expected).hexdigest() == pin and receipt.read_bytes() == expected
+    except (FileNotFoundError, NotADirectoryError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return False
+
+
+def prepare_ee_command(cfg, step, state, env, log, executor, emit):
+    """Record the pre-build profile, including when a changed input forced a restart."""
+    import ee_reuse
+    rebuilding = state.get("ee_rebuild") is True
+    if rebuilding and cfg.package_build_id and cfg.work == WORK and hot_enabled(cfg):
+        from host_release.prepare_ee_macros import COMPACT_SHA
+        macros = cfg.work / "ee-macros/ps2_runtime_macros.h"
+        if not resume_sources_ok(cfg) or sha256(macros) != COMPACT_SHA:
+            raise BuildError("EE-Quellen geändert. Mit „Bau fortsetzen“ die Eingaben erneut herstellen.")
+
+    state_path = cfg.work / STATE_FILE
+    state.pop("ee_pending", None)
+    state["ee_preparing"] = True
+    save_state(state_path, state)
+    # A rejected resume must start clean, even across a power loss during configuration.
+    profile = ee_reuse.prepare(step, {} if rebuilding else state, env, log, executor, emit, cfg.jobs)
+    if rebuilding and not profile:
+        raise BuildError("Neue Compiler-Eingaben nicht bestätigt. Bitte das Protokoll prüfen und den Bau fortsetzen.")
+    state.pop("ee_preparing", None)
+    state.pop("ee_rebuild", None)
+    command = step.command
+    if profile:
+        state["ee_pending"] = ee_reuse.profile_pin(profile)
+        if step.output.exists():
+            command = step.resume_command
+    elif step.output.exists():
+        set_aside(step.output)
+    save_state(state_path, state)
+    return command
+
+
 def run_steps(cfg, steps, state, env, executor=execute, emit=print):
     total = len(steps)
     logs = cfg.work / "logs"
     state_path = cfg.work / STATE_FILE
     completed = state["completed"]
+    packaged = cfg.package_build_id and cfg.work == WORK and hot_enabled(cfg)
     if completed != [step.name for step in steps[:len(completed)]]:
         raise BuildError("Die gespeicherten Bauschritte passen nicht zum aktuellen Bauplan.")
+    if packaged and not isinstance(state.get("output_proofs"), dict):
+        state["output_proofs"] = {}
     retry_locked(logs.mkdir, exist_ok=True)
     for index, step in enumerate(steps, 1):
         emit(f"SCHRITT {index}/{total} {step.name}", flush=True)
-        if index <= len(completed):
-            if step.done is not None and step.done() and not host_compiler_changed(cfg, step, env):
+        # Rewinding an earlier step may leave a finished EE build outside the completed prefix.
+        check_ee = (packaged and step.name == "ee-kompilierung"
+                    and (index <= len(completed) or "ee_pin" in state))
+        # A previous step can rewind the prefix, or state.json can still lack the
+        # last entry after all 200 objects and their receipt were already written.
+        check_hot = (packaged and index > len(completed) and step.name == "ee-hot" and "ee_pin" in state
+                     and step.output is not None and retry_access(step.output.is_dir))
+        if index <= len(completed) or check_ee or check_hot:
+            if check_ee:
+                emit("  Prüfe den bereits abgeschlossenen EE-Bau.", flush=True)
+                ready = ("ee_pending" not in state and "ee_preparing" not in state
+                         and retry_locked(completed_ee_ok, step.output, state, cfg.jobs, env))
+            elif packaged and step.name == "ee-quellen":
+                emit("  PAL-Quellen werden vor dem Fortsetzen geprüft.", flush=True)
+                ready = resume_sources_ok(cfg)
+            elif packaged and step.name in ("ee-makros", "vu0", "kernel-lookups", "hostarchiv"):
+                ready = retry_locked(resume_host_ok, cfg, step, env)
+            elif packaged and step.name in OUTPUT_PROOFS:
+                ready = retry_access(resume_outputs_ok, cfg, step, state)
+            else:
+                ready = step.done is not None and step.done() and not host_compiler_changed(cfg, step, env)
+            if ready:
+                if index > len(completed):
+                    completed.append(step.name)
+                    save_state(state_path, state)
                 emit("  bereits erledigt", flush=True)
                 continue
             if step.done is not None:
                 emit("  das bisherige Ergebnis fehlt oder ist unvollständig, baut ab hier erneut", flush=True)
+            if packaged:
+                for name in completed[index-1:]:
+                    state["output_proofs"].pop(name, None)
             del completed[index-1:]
             save_state(state_path, state)
+        if check_ee and step.output.exists():
+            emit(f"  EE-Bau nicht bestätigt, gesichert unter {set_aside(step.output)}.", flush=True)
         command = step.command
+        if step.name == "ee-quellen" and (previous := previous_sources(cfg, state)):
+            command = [*command, "--previous-build", previous]
+        rebuilt = step.name == "ee-kompilierung" and state.get("ee_rebuild") is True
         if step.output is not None and step.output.exists():
-            if step.resume_command is not None and resumable_compile(step.output):
+            preparing = (step.name == "ee-kompilierung" and state.pop("ee_preparing", None) is True
+                         and "ee_pending" not in state and "ee_pin" not in state)
+            if not rebuilt and step.resume_command is not None and resumable_compile(step.output, preparing=preparing):
                 command = step.resume_command
                 emit("  setzt den unterbrochenen Bau fort", flush=True)
             else:
@@ -734,28 +1147,25 @@ def run_steps(cfg, steps, state, env, executor=execute, emit=print):
                      and "ee_pin" not in state)
             state.pop("ee_pin", None)
             if command is step.command:
-                state.pop("ee_pending", None)
-                profile = ee_reuse.prepare(step, state, env, log, executor, emit, cfg.jobs)
-                if profile:
-                    # A later --resume must match the profile from before compilation.
-                    state["ee_pending"] = ee_reuse.profile_pin(profile)
-                    if step.output.exists():
-                        command = step.resume_command
-                elif step.output.exists():
-                    set_aside(step.output)
-                save_state(state_path, state)
+                command = prepare_ee_command(cfg, step, state, env, log, executor, emit)
         for attempt in range(2):
             # Logs are appended on resume. Never retry because of a previous run's lock.
             start = retry_locked(log.stat).st_size if log.exists() else 0
             if reuse:
                 emit("EE-Phase: build", flush=True)
             status = executor(command, log, env, progress)
-            if command is step.resume_command and status == RESUME_REBUILD_REQUIRED:
-                emit(f"  Compiler-Eingaben geändert. Alter Bau gesichert unter {set_aside(step.output)}.", flush=True)
+            while command is step.resume_command and status == RESUME_REBUILD_REQUIRED:
                 if reuse:
+                    # Invalidate the previous proof before the first rename. Never import on this path.
                     state.pop("ee_pending", None)
+                    state["ee_rebuild"] = True
                     save_state(state_path, state)
-                command = step.command
+                    if rebuilt:
+                        raise BuildError("Compiler-Eingaben erneut geändert. Mit „Bau fortsetzen“ neu prüfen.")
+                    renew = False
+                    rebuilt = True
+                emit(f"  Compiler-Eingaben geändert. Alter Bau gesichert unter {set_aside(step.output)}.", flush=True)
+                command = prepare_ee_command(cfg, step, state, env, log, executor, emit) if reuse else step.command
                 start = retry_locked(log.stat).st_size if log.exists() else 0
                 status = executor(command, log, env, progress)
             if not status:
@@ -778,13 +1188,19 @@ def run_steps(cfg, steps, state, env, executor=execute, emit=print):
         if step.done is not None and not step.done():
             raise BuildError(f"SCHRITT {index}/{total} {step.name} meldete Erfolg, aber sein Ergebnis fehlt "
                              f"oder ist unvollständig. Protokoll: {log}")
-        pending = state.pop("ee_pending", None) if reuse else None
+        pending = state.get("ee_pending") if reuse else None
         if pending:
             emit("EE-Phase: seal", flush=True)
             try:
-                state["ee_pin"] = ee_reuse.seal(step.output, pending, renew=renew, jobs=cfg.jobs)
+                state["ee_pin"] = ee_reuse.seal(step.output, pending, renew=renew, jobs=cfg.jobs, parent_env=env)
+            except (ee_reuse.CompilerEnvironmentUnavailable, PermissionError):
+                raise
             except ee_reuse.INVALID as exc:
                 emit(f"  Bau fertig, Wiederverwendung nicht bestätigt ({exc}).", flush=True)
+            state.pop("ee_pending", None)
+        if packaged and step.name in OUTPUT_PROOFS:
+            proof = retry_access(sha256, step.output / OUTPUT_PROOFS[step.name])
+            state["output_proofs"][step.name] = proof
         completed.append(step.name)
         save_state(state_path, state)
 
@@ -840,6 +1256,24 @@ def check_iso(iso):
         raise BuildError(str(error)) from error
 
 
+@contextmanager
+def build_guard(work):
+    # Stay outside both directories. A terminated launcher releases the OS lock on close.
+    work.parent.mkdir(parents=True, exist_ok=True)
+    with work.with_name(work.name + ".lock").open("a+b") as handle:
+        handle.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_NB | fcntl.LOCK_EX)
+        except OSError as exc:
+            raise BuildError(f"Der Bauordner wird bereits verwendet: {work}") from exc
+        yield
+
+
 def build(cfg, resume, environment=developer_environment, executor=execute, emit=print, fresh=False):
     root = cfg.work.parent.parent
     if path_too_long(root):
@@ -869,9 +1303,10 @@ def build(cfg, resume, environment=developer_environment, executor=execute, emit
     env = environment()
     if env.get("AE3_ISOLATED_VS") == "1":
         emit("Visual Studio mit isoliertem Suchpfad geprüft. Compiler- und Linktest bestanden.", flush=True)
-    state = open_state(cfg, resume, fresh)
-    steps = plan_steps(cfg, Path(env["AE3_VS_INSTALL"]))
-    run_steps(cfg, steps, state, env, executor, emit)
+    with build_guard(cfg.work):
+        state = open_state(cfg, resume, fresh)
+        steps = plan_steps(cfg, Path(env["AE3_VS_INSTALL"]))
+        run_steps(cfg, steps, state, env, executor, emit)
     runtime = cfg.work / "windows-runtime"
     emit(f"Laufzeitvorlage fertig: {runtime}")
     emit("Spiel einrichten: python tools/setup_preview.py --root local/windows-preview "

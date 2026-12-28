@@ -164,7 +164,8 @@ def prepare(elf, core, output):
     expected = EXPECTED.copy()
     # The fresh-entry executor retains the clean Form13 entry.
     if core_sha256 in (clean_form13["after"]["sha256"],
-                       "52a57d897aeff2ea5fd4bb0c27a2542a779d4af4e9361cd44eb16a26ef4bce72"):
+                       "52a57d897aeff2ea5fd4bb0c27a2542a779d4af4e9361cd44eb16a26ef4bce72",
+                       "3b78ca3863c0e2a5e5b1378fba1350bcdceb7c2ab61399977cfe327682bd7bf3"):
         variant = "clean-entry"
         expected["ps2_vu0_form13.inc"] = clean_form13["include_sha256"]
     output.parent.mkdir(parents=True, exist_ok=True)

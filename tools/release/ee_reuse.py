@@ -11,7 +11,7 @@ import stat
 import build_from_iso as build
 from compile_generated import sha
 from file_access import retry_locked
-from resume_generated import compiler_environment, verify_inputs
+from resume_generated import CompilerEnvironmentUnavailable, compiler_environment, verify_inputs
 
 RECEIPT = "step8-v1.json"
 TARGET = Path("build/CMakeFiles/ae3_generated.dir")
@@ -36,9 +36,9 @@ def tree(root, pool=None):
             require(stat.S_ISREG(info.st_mode))
             name = path.relative_to(root).as_posix()
             if pool is None:
-                files[name] = sha(path)
+                files[name] = build.retry_access(sha, path)
             else:
-                hashes.append((name, pool.submit(sha, path)))
+                hashes.append((name, pool.submit(build.retry_access, sha, path)))
                 if len(hashes) >= 32:
                     key, future = hashes.popleft()
                     files[key] = future.result()
@@ -54,16 +54,25 @@ def check_include(value, roots):
         require(path.is_dir() and any(path.is_relative_to(root.resolve(strict=True)) for root in roots))
 
 
-def profile(out, compiled, jobs=None):
-    r = build.read_json(out / "report.json")
+def selected_ninja(parent_env):
+    if parent_env is None:
+        return build.NINJA
+    # Match the spelling used by the child in its toolchain fingerprint.
+    tools = Path(parent_env["AE3_VS_INSTALL"])
+    require(tools.is_absolute())
+    return tools / build.NINJA_RELATIVE
+
+
+def profile(out, compiled, jobs=None, *, parent_env=None):
+    r = build.retry_access(build.read_json, out / "report.json")
     require(r["complete"] and r["compiled"] is compiled and r["inputs_unchanged"]
             and len(r["runs"]) == 1 + int(compiled) and not r["errors"]
             and all(run["exit_code"] == 0 for run in r["runs"])
             and r["generator"] == "Ninja" and r["pch"] and not r["runtime_logs"]
             and not r.get("grouped_ninja") and r["vcvars_ver"] == build.TOOLSET
             and r["winsdk"] == build.WINDOWS_SDK and Path(r["output"]) == out)
-    verify_inputs(out, r, jobs)
-    env = compiler_environment(out, r)
+    verify_inputs(out, r, jobs, ninja=selected_ninja(parent_env))
+    env = compiler_environment(out, r, parent_env=parent_env)
     require(not any(env.get(k) for k in ("CL", "_CL_", "CFLAGS", "CXXFLAGS")))
     paths = r["compiler_sdk_paths"]
     roots = [Path(paths["compiler"]).parent, Path(paths["vc_tools_install_dir"]) / "include",
@@ -75,16 +84,25 @@ def profile(out, compiled, jobs=None):
               "toolchain_inputs_before", "sources_before")
     data = {field: r[field] for field in fields}
     data["tools"] = {str(p): tree(p) for p in roots}
-    data["include"] = env["INCLUDE"]
+    # VsDevCmd may append the launcher's complete search path a second time.
+    # Check every raw directory above. Only fold a byte-identical repeat of
+    # the selected parent path, keeping the compiler environment untouched.
+    include = env["INCLUDE"]
+    if parent_env is not None:
+        inherited = [v for k, v in parent_env.items() if k.upper() == "INCLUDE"]
+        if len(inherited) == 1 and include == inherited[0] + ";" + inherited[0]:
+            include = inherited[0]
+    data["include"] = include
     # The Ninja graph pins /arch, FP mode, defines and per-file options.
     # Also compare the generated PCH wrapper before importing the old tree.
-    graph = ("build.ninja", "CMakeFiles/rules.ninja",
+    graph = ("CMakeFiles/rules.ninja",
              "CMakeFiles/ae3_generated.dir/cmake_pch.cxx",
              "CMakeFiles/ae3_generated.dir/cmake_pch.hxx")
-    data["graph"] = {n: sha(out / "build" / n) for n in graph}
+    data["graph"] = {n: build.retry_access(sha, out / "build" / n) for n in graph}
     prefix = "build ae3_generated: phony "
-    line, = [s.removeprefix(prefix) for s in (out / "build/build.ninja").read_text(
-        encoding="utf-8").splitlines() if s.startswith(prefix)]
+    ninja = build.retry_access((out / "build/build.ninja").read_bytes)
+    data["graph"]["build.ninja"] = hashlib.sha256(ninja).hexdigest()
+    line, = [s.removeprefix(prefix) for s in ninja.decode("utf-8").splitlines() if s.startswith(prefix)]
     objects = [(out / "build" / n).relative_to(out / TARGET) for n in line.split()]
     names = {p.name: p.as_posix() for p in objects}
     sources = r["sources_before"]
@@ -110,8 +128,8 @@ def profile_pin(data):
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
-def seal(out, expected, renew=False, jobs=None):
-    fresh = profile(out, True, jobs)
+def seal(out, expected, renew=False, jobs=None, *, parent_env=None):
+    fresh = profile(out, True, jobs, parent_env=parent_env)
     require(profile_pin(fresh) == expected)
     raw = json.dumps([1, fresh, artifacts(out, fresh)], sort_keys=True).encode()
     receipt = out / RECEIPT
@@ -162,7 +180,7 @@ def copy_build(previous, out, prior, stored, jobs, emit):
                 except OSError as exc:
                     # copytree would otherwise attribute the worker error to the next file.
                     raise RuntimeError(str(exc)) from exc
-            pending.append(pool.submit(shutil.copy2, source, target))
+            pending.append(pool.submit(build.retry_access, shutil.copy2, source, target))
 
         require(artifacts(previous, prior, pool) == stored)
         # Copy only the verified build tree, never prior scripts or the completion report.
@@ -191,7 +209,7 @@ def archive_path(path):
     return Path("\\\\?\\" + name)
 
 
-def compatible_profile(out, prior, fresh, jobs):
+def compatible_profile(out, prior, fresh, jobs, *, parent_env=None):
     # A speed selection changes scheduling only. Never edit either sealed profile.
     comparable = dict(prior, inputs_before=fresh["inputs_before"])
     if comparable == fresh:
@@ -205,9 +223,10 @@ def compatible_profile(out, prior, fresh, jobs):
         return False
     cmake, previous = old[0][0], old[1][6]
     tools = fresh["toolchain_inputs_before"]
+    ninja = selected_ninja(parent_env)
     compiler = fresh["compiler_sdk_paths"]["compiler"]
     if (not isinstance(cmake, str) or cmake not in tools or compiler not in tools
-            or str(build.NINJA) not in tools or previous not in [str(n) for n in range(1, 33)]):
+            or str(ninja) not in tools or previous not in [str(n) for n in range(1, 33)]):
         return False
     # CMake records the spelling returned by MSVC (HostX64), while the pin
     # stores the filesystem spelling (Hostx64). Both profiles must still match exactly.
@@ -217,26 +236,26 @@ def compatible_profile(out, prior, fresh, jobs):
         return False
     configure = [cmake, "-S", str(out), "-B", str(out / "build"), "-G", "Ninja",
                  "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_TRY_COMPILE_CONFIGURATION=Release",
-                 "-DCMAKE_MAKE_PROGRAM=" + build.NINJA.as_posix(),
+                 "-DCMAKE_MAKE_PROGRAM=" + ninja.as_posix(),
                  old[0][-1]]
     prefix = [cmake, "--build", str(out / "build"), "--target", "ae3_generated", "--parallel"]
     return (old == [configure, prefix + [previous, "--", "-k", "1"]]
             and new == [configure, prefix + [str(jobs), "--", "-k", "1"]])
 
 
-def restore(out, parked, fresh, emit=print, jobs=1):
-    state = build.read_json(parked / build.STATE_FILE)
+def restore(out, parked, fresh, emit=print, jobs=1, *, parent_env=None):
+    state = build.retry_access(build.read_json, parked / build.STATE_FILE)
     require(isinstance(state, dict) and isinstance(state["completed"], list)
             and "ee-kompilierung" in state["completed"])
     require((parked / out.name).resolve(strict=True) == parked / out.name)
     parked = archive_path(parked)
     previous = parked / out.name
-    raw = (previous / RECEIPT).read_bytes()
+    raw = build.retry_access((previous / RECEIPT).read_bytes)
     require(hashlib.sha256(raw).hexdigest() == state["ee_pin"])
     version, prior, stored = json.loads(raw)
     old, new = prior["inputs_before"], fresh["inputs_before"]
     require(isinstance(old, dict))
-    require(version == 1 and old.keys() == new.keys() and compatible_profile(out, prior, fresh, jobs))
+    require(version == 1 and old.keys() == new.keys() and compatible_profile(out, prior, fresh, jobs, parent_env=parent_env))
     changed = {n for n in new if old[n] != new[n]}
     # A header or macro can invalidate all users of the PCH. Only individual
     # translation units may differ when restoring the previous object tree.
@@ -256,14 +275,16 @@ def restore(out, parked, fresh, emit=print, jobs=1):
             continue
         source = parked / path.relative_to(work)
         info = path.lstat()
-        require(info.st_nlink == 1 and source.resolve(strict=True) == source and sha(source) == digest)
+        require(info.st_nlink == 1 and source.resolve(strict=True) == source
+                and build.retry_access(sha, source) == digest)
         os.utime(path, ns=(info.st_atime_ns, source.stat().st_mtime_ns))
     for name, digest in fresh["control_inputs"].items():
         path = Path(name)
         if path.is_relative_to(out):
             source = previous / path.relative_to(out)
             target = staged / path.relative_to(out)
-            require(source.resolve(strict=True) == source and sha(source) == digest and sha(target) == digest)
+            require(source.resolve(strict=True) == source and build.retry_access(sha, source) == digest
+                    and build.retry_access(sha, target) == digest)
             os.utime(target, ns=(target.stat().st_atime_ns, source.stat().st_mtime_ns))
     retry_locked(staged.rename, out)
     return len(changed)
@@ -277,17 +298,25 @@ def prepare(step, state, env, log, executor, emit, jobs=1):
         return None
     try:
         emit("EE-Phase: inputs", flush=True)
-        fresh = profile(out, False)
+        fresh = profile(out, False, parent_env=env)
+    except (CompilerEnvironmentUnavailable, PermissionError):
+        raise
     except INVALID as exc:
         emit(f"  EE-Profil nicht bestätigt ({exc}).", flush=True)
         return None
     if state.get("ee_previous"):
         try:
             emit("EE-Phase: previous", flush=True)
-            count = restore(out, predecessor(out.parent, state["ee_previous"]), fresh, emit, jobs)
+            count = restore(out, predecessor(out.parent, state["ee_previous"]), fresh, emit, jobs, parent_env=env)
             emit(f"  EE-Bau geprüft. {count} von {len(fresh['sources_before'])} Quelldateien geändert.",
                  flush=True)
+        except (PermissionError, shutil.Error):
+            # A locked file or failed copy says nothing about the previous build's validity.
+            raise
         except INVALID as exc:
+            # schedule() preserves the original worker exception across copytree().
+            if isinstance(exc.__cause__, PermissionError):
+                raise exc.__cause__
             emit(f"  Keine Wiederverwendung ({exc}). Normaler Neubau.", flush=True)
             if out.exists():
                 build.set_aside(out)

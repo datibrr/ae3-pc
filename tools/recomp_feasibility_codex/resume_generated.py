@@ -11,12 +11,16 @@ from tempfile import mkdtemp
 import time
 
 from compile_generated import (
-    NINJA, environment_script_text, log_tail, msvc_environment_command,
+    NINJA, VS_DEV_CMD, environment_script_text, log_tail, msvc_environment_command,
     parse_msvc_environment, sha, verification_snapshot, without_foreign_flags,
 )
 
 
 RESUME_REBUILD_REQUIRED = 78
+
+
+class CompilerEnvironmentUnavailable(OSError):
+    """A failed environment query does not invalidate previously verified files."""
 
 
 class ResumeInputsChanged(ValueError):
@@ -37,7 +41,9 @@ def verify_include_tree(root, pins):
             raise ResumeInputsChanged("Unexpected compiler input. Start a new build.")
 
 
-def verify_inputs(out, report, jobs=None):
+def verify_inputs(out, report, jobs=None, *, ninja=None):
+    if ninja is None:
+        ninja = NINJA
     harness = Path(__file__).with_name("compile_generated.py").resolve()
     overlay = Path(report["runtime_macros"]) if report["runtime_macros"] else None
     sources, inputs = verification_snapshot(
@@ -49,7 +55,7 @@ def verify_inputs(out, report, jobs=None):
     for folder in (out / "runtime_include", out / "headers"):
         if folder.exists():
             verify_include_tree(folder, report["control_inputs"])
-    if str(NINJA) not in report["toolchain_inputs_before"]:
+    if str(ninja) not in report["toolchain_inputs_before"]:
         raise ResumeInputsChanged("Missing Ninja fingerprint. Start a new build.")
     for key in ("control_inputs", "toolchain_inputs_before"):
         pins = report[key]
@@ -60,7 +66,7 @@ def verify_inputs(out, report, jobs=None):
         encoding="utf-8").splitlines() if "=" in line and not line.startswith(("#", "//")))
     expected = {
         "CMAKE_HOME_DIRECTORY:INTERNAL": out,
-        "CMAKE_MAKE_PROGRAM:FILEPATH": NINJA,
+        "CMAKE_MAKE_PROGRAM:FILEPATH": ninja,
         "CMAKE_CXX_COMPILER:STRING": Path(report["compiler_sdk_paths"]["compiler"]),
     }
     if (cache.get("CMAKE_GENERATOR:INTERNAL") != "Ninja"
@@ -68,21 +74,38 @@ def verify_inputs(out, report, jobs=None):
         raise ValueError("The CMake cache does not belong to the recorded x64 Ninja build.")
 
 
-def compiler_environment(out, report):
+def compiler_environment(out, report, *, parent_env=None):
     # Use the same fixed setup as compile_generated.py. The command's environment
     # output is parsed in memory and never included in the continuation log.
     script = out / "msvc_environment.cmd"
     text = environment_script_text(report.get("vcvars_ver"), report.get("winsdk"))
+    # The release driver discovers VS *after* importing compile_generated.
+    # Match the child script byte for byte without changing process globals.
+    if parent_env is not None:
+        selected = Path(parent_env["AE3_VS_INSTALL"]) / "Common7/Tools/VsDevCmd.bat"
+        prefix = f'call "{VS_DEV_CMD}" '
+        if text.count(prefix) != 1 or not selected.is_absolute():
+            raise ValueError("Unexpected VS setup template or installation path.")
+        text = text.replace(prefix, f'call "{selected}" ', 1)
     expected = text.replace("\n", "\r\n").encode("ascii")
     if script.read_bytes() != expected:
         raise ValueError("The prepared x64 environment command differs.")
-    setup = without_foreign_flags(os.environ)
+    setup = without_foreign_flags(os.environ if parent_env is None else parent_env)
     setup.pop("VSCMD_DEBUG", None)
     setup["VSCMD_SKIP_SENDTELEMETRY"] = "1"
-    run = subprocess.run(msvc_environment_command(), cwd=out, env=setup, capture_output=True, check=False)
+    try:
+        run = subprocess.run(msvc_environment_command(), cwd=out, env=setup, capture_output=True, check=False)
+    except OSError as exc:
+        raise CompilerEnvironmentUnavailable("Could not run the MSVC environment check.") from exc
     if run.returncode:
-        raise ValueError(f"MSVC environment exited with status {run.returncode}.")
-    env = without_foreign_flags(parse_msvc_environment(run.stdout))
+        raise CompilerEnvironmentUnavailable(f"MSVC environment exited with status {run.returncode}.")
+    try:
+        env = without_foreign_flags(parse_msvc_environment(run.stdout))
+    except ValueError as exc:
+        raise CompilerEnvironmentUnavailable("Invalid MSVC environment output.") from exc
+    required = ("VSCMD_ARG_TGT_ARCH", "PATH", "INCLUDE", "VCTOOLSINSTALLDIR", "WINDOWSSDKDIR", "WINDOWSSDKVERSION")
+    if not all(env.get(name) for name in required):
+        raise CompilerEnvironmentUnavailable("Incomplete MSVC environment output.")
     compiler = shutil.which("cl.exe", path=env.get("PATH", ""))
     paths = report["compiler_sdk_paths"]
     if (env.get("VSCMD_ARG_TGT_ARCH") != "x64" or not compiler
@@ -94,6 +117,33 @@ def compiler_environment(out, report):
     return env
 
 
+def replacement_toolchain(out, report, cmake):
+    """Recognize a removed VS installation only for a complete, standard Ninja command."""
+    if report.get("grouped_ninja") or not cmake.is_absolute() or ".." in cmake.parts:
+        return False
+    relative = Path("Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe")
+    if not cmake.match(str(relative)):
+        return False
+    old = cmake.parents[len(relative.parts) - 1]
+    selected = VS_DEV_CMD.parents[2]
+    ninja = old / NINJA.relative_to(selected)
+    setup = old / VS_DEV_CMD.relative_to(selected)
+    compiler = Path(report["compiler_sdk_paths"]["compiler"])
+    pins = report["toolchain_inputs_before"]
+    if (selected == old or compiler.name.lower() != "cl.exe" or not compiler.is_relative_to(old)
+            or ".." in compiler.parts or pins.get(str(cmake)) != report["cmake_sha256"]
+            or not all(str(path) in pins for path in (ninja, setup, compiler))):
+        return False
+    configure = [str(cmake), "-S", str(out), "-B", str(out / "build"), "-G", "Ninja",
+                 "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_TRY_COMPILE_CONFIGURATION=Release",
+                 "-DCMAKE_MAKE_PROGRAM=" + ninja.as_posix()]
+    command = report["commands"][0]
+    flag = "-DCMAKE_CXX_COMPILER="
+    return (command[:-1] == configure and command[-1].startswith(flag)
+            and Path(command[-1][len(flag):]) == compiler
+            and all(path.is_file() for path in (selected / relative, NINJA, VS_DEV_CMD)))
+
+
 def resume(out, run, jobs=None):
     report_path = out / "report.json"
     original = report_path.read_bytes()
@@ -102,7 +152,7 @@ def resume(out, run, jobs=None):
             or not report["prepared"] or report["prepare_only"]
             or not report["runs"] or report["runs"][0]["exit_code"] != 0):
         raise ValueError("Choose an existing Ninja object build with completed configuration.")
-    cmake = Path(report["commands"][0][0]).resolve(strict=True)
+    cmake = Path(report["commands"][0][0])
     if report.get("grouped_ninja"):
         from compile_ninja_groups import command
         build = command(out)
@@ -120,6 +170,14 @@ def resume(out, run, jobs=None):
             raise ValueError("A job override requires a regular Ninja build and 1 to 32 jobs.")
         # Change only this invocation, after validating the original sealed command.
         build[build.index("--parallel") + 1] = str(jobs)
+    try:
+        if str(cmake.resolve(strict=True)) != str(cmake):
+            raise ValueError("The configured CMake path has changed.")
+    except FileNotFoundError:
+        if run and replacement_toolchain(out, report, cmake):
+            print("The original Visual Studio installation is missing. Start a new build.", flush=True)
+            return RESUME_REBUILD_REQUIRED
+        raise
     try:
         verify_inputs(out, report, jobs)
     except ResumeInputsChanged as error:

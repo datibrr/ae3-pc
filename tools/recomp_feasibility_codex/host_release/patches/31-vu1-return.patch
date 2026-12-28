@@ -1,0 +1,177 @@
+--- a/ae3_objects/ps2_vu1_core/d07/ps2_vu1_core.cpp
++++ b/ae3_objects/ps2_vu1_core/d07/ps2_vu1_core.cpp
+@@ -1433,15 +1433,18 @@
+         return;
+     }
+ 
+-    *entry = {};
+-    entry->valid = true;
+-    entry->issueCycle = m_cycle;
+-    entry->readyCycle = m_cycle + kFmacLatency;
++    const uint64_t issue = m_cycle;
++    entry->readyCycle = issue + kFmacLatency;
++    entry->issueCycle = issue;
+     entry->mac = mac;
+     entry->status = status;
+     entry->extraSticky = extraSticky;
++    entry->clip = 0;
++    entry->valid = true;
+     entry->writesMac = true;
+     entry->writesStatus = true;
++    entry->writesSticky = false;
++    entry->writesClip = false;
+ }
+ 
+ void VU1Interpreter::applyFmacDest(float *dst, float *result, uint8_t dest)
+@@ -2684,7 +2687,7 @@
+ 
+ namespace
+ {
+-    thread_local VU1Interpreter *freshVu0Scheduler = nullptr;
++    thread_local VU1Interpreter *freshSchedulerOwner = nullptr;
+ }
+ 
+ VU1Interpreter::StopReason VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
+@@ -2711,8 +2714,8 @@
+     m_state.vf[0][1] = 0.0f;
+     m_state.vf[0][2] = 0.0f;
+     m_state.vf[0][3] = 1.0f;
+-    if (m_unit == Unit::VU0 && (m_state.pc == 0x88u || m_state.pc == 0xcd0u))
+-        freshVu0Scheduler = this;
++    // One call only. resume() never arms a ticket.
++    freshSchedulerOwner = this;
+     return run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
+ }
+ 
+@@ -2737,9 +2740,10 @@
+                          uint8_t *vuData, uint32_t dataSize,
+                          GS &gs, PS2Memory *memory, uint32_t maxCycles)
+ {
+-    const bool freshScheduler = m_unit == Unit::VU0 && freshVu0Scheduler == this;
+-    if (freshScheduler)
+-        freshVu0Scheduler = nullptr;
++    const bool freshExecute = freshSchedulerOwner == this;
++    freshSchedulerOwner = nullptr;
++    const bool freshScheduler = m_unit == Unit::VU0 && freshExecute;
++    const uint32_t entryPc = m_state.pc;
+     const bool idlePrefix = m_unit == Unit::VU1 && research_vu_idle_prefix::owner == this;
+     const auto prefixBoundary = [&]()
+     {
+@@ -2897,6 +2901,7 @@
+ #include "ps2_vu1_microvu_adapter_play.inc"
+     }
+ #include "ps2_vu0_matrix_whole.inc"
++    bool firstVu0PairAfterReset = freshScheduler;
+     const auto runPairs = [&](const auto &tryVu1Block)
+     {
+         while (m_cycle < budgetEnd && !m_stopRequested && !m_programEnded)
+@@ -2995,6 +3000,10 @@
+                 break;
+             }
+ 
++            // execute() reset the scheduler. No instruction has issued on this first pair.
++            const bool freshVu0Entry = firstVu0PairAfterReset && m_state.pc == entryPc;
++            firstVu0PairAfterReset = false;
++
+             if (tryVu1Block())
+                 continue;
+ 
+@@ -3006,7 +3015,7 @@
+             // Form13 installs its own MXCSR policy. The fallback still needs the CRT guard.
+             if (deferForm13Rounding && !roundingMode)
+                 roundingMode.emplace();
+-            if (m_unit == Unit::VU0 && m_state.pc == 0u && tryVu0MatrixWhole())
++            if (m_unit == Unit::VU0 && m_state.pc == 0u && tryVu0MatrixWhole(freshVu0Entry))
+             {
+                 programEnded = true; // E pair and delay slot are part of the block
+                 break;
+@@ -3015,7 +3024,7 @@
+                 ps2x::research::vu0::hotblocks::enabled())
+             {
+ #include "ps2_vu0_hot_blocks.inc"
+-                if (tryVu0HotBlocks()) break;
++                if (tryVu0HotBlocks(freshVu0Entry)) break;
+             }
+             const DecodedInstructionPair decoded = getDecodedInstructionPairForPc(vuCode, codeSize, memory, m_state.pc);
+             if (decoded.upperUsage.reserved || decoded.lowerUsage.reserved)
+--- a/ae3_objects/ps2_vu1_core/d07/ps2_vu1_time_model_b.inc
++++ b/ae3_objects/ps2_vu1_core/d07/ps2_vu1_time_model_b.inc
+@@ -49,6 +49,7 @@
+     uint64_t writtenDataChunks = allDataChunks;
+     std::optional<ps2x::vu1::timing::State> fallbackTiming;
+     bool usedMulSecondary = false;
++    bool reuseReset = false;
+     uint16_t writtenVi = 0u;
+     uint8_t writtenAcc = 0u;
+     float expectedI = m_state.i;
+@@ -302,7 +303,8 @@
+         // Another engine image must retain the complete data copy.
+         constexpr bool verifiedRecorder = std::string_view{AE3_MICROVU_DLL_SHA256} ==
+             "3db91369ee636de5de2fab95326782e51e72800698a620a69687297751ce4e73" ||
+-            std::string_view{AE3_MICROVU_DLL_SHA256} == "6e3b1e4dad3cb3ab7f3eb5084148a1c6dc74670514674897a3bb88f637f06e65";
++            std::string_view{AE3_MICROVU_DLL_SHA256} == "6e3b1e4dad3cb3ab7f3eb5084148a1c6dc74670514674897a3bb88f637f06e65" ||
++            std::string_view{AE3_MICROVU_DLL_SHA256} == "d98c24d543be74c949883fd21f16c0d8eed187e2c57cfc8d6ebc5d59cbb5138c";
+         const bool useStoreMask = verifiedRecorder && useFinal && !usedMulSecondary;
+         if (useStoreMask)
+             writtenDataChunks = 0u;
+@@ -448,6 +450,7 @@
+                     static_cast<unsigned long long>(finalResult.summary.blocks), static_cast<unsigned long long>(finalResult.summary.pairs),
+                     static_cast<unsigned long long>(finalResult.descriptorsBuilt));
+         }
++        reuseReset = freshExecute && useFinal && !usedMulSecondary;
+         if (!useFinal) ++totals.oldBPrograms;
+         ++research_vu_time_model_b::counters.engineAdmissions;
+     }
+@@ -518,20 +521,25 @@
+         if (census)
+             census->rememberCommit(vuData);
+ #endif
+-        clearVuResetField(m_flagPipeline);
+-        clearVuResetField(m_fdiv);
+-        clearVuResetField(m_efu);
+-        clearVuResetField(m_storePipeline);
+-        clearVuResetField(m_vfWritePipeline);
+-        clearVuResetField(m_viWritePipeline);
+-        clearVuResetField(m_accWritePipeline);
+-        resetXgkickMetadata(m_xgkick);
+-        clearVuResetField(m_vfReady);
+-        clearVuResetField(m_viReady);
+-        clearVuResetField(m_accReady);
+-        clearVuResetField(m_vfLatestWrite);
+-        clearVuResetField(m_viLatestWrite);
+-        clearVuResetField(m_accLatestWrite);
++        // execute() reset these queues before entering run(). Final works
++        // in private storage. No interpreter step has run on this branch.
++        if (!reuseReset)
++        {
++            clearVuResetField(m_flagPipeline);
++            clearVuResetField(m_fdiv);
++            clearVuResetField(m_efu);
++            clearVuResetField(m_storePipeline);
++            clearVuResetField(m_vfWritePipeline);
++            clearVuResetField(m_viWritePipeline);
++            clearVuResetField(m_accWritePipeline);
++            resetXgkickMetadata(m_xgkick);
++            clearVuResetField(m_vfReady);
++            clearVuResetField(m_viReady);
++            clearVuResetField(m_accReady);
++            clearVuResetField(m_vfLatestWrite);
++            clearVuResetField(m_viLatestWrite);
++            clearVuResetField(m_accLatestWrite);
++        }
+         m_nextWriteSequence = 0u;
+         m_efuResourceReady = 0u;
+         m_workingClip = m_state.clip;
+--- a/ae3_objects/ps2_vu1_core/d07/include/mul_secondary.inc
++++ b/ae3_objects/ps2_vu1_core/d07/include/mul_secondary.inc
+@@ -48,7 +48,9 @@
+         if (lastCode.size() != size || std::memcmp(code, lastCode.data(), size) != 0)
+         {
+             lastCode.assign(code, code + size);
+-            supported = Api::sha256Hex(lastCode) == AE3_MUL_SECONDARY_CODE_SHA256;
++            const auto signature = Api::sha256Hex(lastCode);
++            supported = signature == AE3_MUL_SECONDARY_CODE_SHA256 ||
++                        signature == "26fae5a6b64f6f675739a92416e9814ba8e7b9b5b36c33defb5acf1ba2187169";
+         }
+         return supported;
+     }

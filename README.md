@@ -8,12 +8,12 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/datibrr/ae3-pc/releases/tag/v0.2.4"><img src="https://img.shields.io/badge/Windows-v0.2.4-0969da" alt="Windows v0.2.4"></a>
+  <a href="https://github.com/datibrr/ae3-pc/releases/tag/v0.2.5"><img src="https://img.shields.io/badge/Windows-v0.2.5-0969da" alt="Windows v0.2.5"></a>
 </p>
 
 An unofficial native Windows port of *Ape Escape 3*. Play the single-player campaign with a keyboard or controller using **your own European PS2 disc image (SCES-53642)**.
 
-**[Download the Windows beta](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.4)** · **[Open in RecompLauncher](https://recomplauncher.com/game/ae3-pc)**
+**[Download the Windows beta](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.5)** · **[Open in RecompLauncher](https://recomplauncher.com/game/ae3-pc)**
 
 [Setup](#play-the-windows-beta) · [Saves and updates](#saves-and-updates) · [Known issues](#known-issues) · [Planned features](#planned-features) · [Source code](SOURCE.md)
 
@@ -44,7 +44,7 @@ Testing continues for Time Attack, Survival and the three minigames.
 
 ## Play the Windows beta
 
-1. Download **ApeEscape3PC-v0.2.4-Windows-x64.zip** from the [release assets](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.4). GitHub’s automatic source archives lack the setup tools.
+1. Download **ApeEscape3PC-v0.2.5-Windows-x64.zip** from the [release assets](https://github.com/datibrr/ae3-pc/releases/tag/v0.2.5). GitHub’s automatic source archives lack the setup tools.
 2. Extract the ZIP to an empty, writable folder such as `C:\Games\AE3`. Keep the full path within 80 Windows path characters. Unicode folder names are supported.
 3. Open **AE3.cmd**, select your PAL ISO and follow the prompts. The first build can take tens of minutes. Use **AE3.cmd** again for future launches.
 4. Open **Display** to choose your target frame rate, then select **Play**.
@@ -96,7 +96,9 @@ Git applies source patches during setup. You don’t need a GitHub account.
 
 The launcher can check for updates, including betas, and open the GitHub release page for a manual download.
 
-**Updating from v0.2.3 or earlier in RecompLauncher?** Keep your European ISO handy. Setup rebuilds the game in full, including when you upgrade from v0.2.2-beta.1. Future compatible updates in the same folder can reuse verified parts of this build. It automatically copies your memory card and keeps the previous installation as a backup.
+**Updating through RecompLauncher?** Keep your European ISO, compiler and existing installation folder. When updating from v0.2.4, setup checks which parts it can reuse. Moving the installation, renaming it or removing `local/release-build` can trigger a full rebuild. An update from v0.2.3 or earlier requires a full build.
+
+If an update stops while replacing the game folder, retry the same version first. If setup reports a saved card in a `local/game.before-…` folder, close both launchers. Copy the `slot0.ps2` you want from its `profile` folder into `local/game/profile/`. Create the folders if needed. Keep all backups until you have loaded and checked your save.
 
 For a manual ZIP update:
 

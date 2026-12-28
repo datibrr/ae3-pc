@@ -136,6 +136,27 @@ def outdated_installation(output, manifest_name, expected):
     return None
 
 
+def has_backup_card(output):
+    """Check all update IDs without opening a card or following directory links."""
+    if not output.parent.is_dir():
+        return False
+    prefix = output.name.casefold() + ".before-"
+    for folder in output.parent.iterdir():
+        name = folder.name.casefold()
+        if (not name.startswith(prefix) or len(name) != len(prefix) + 12
+                or any(c not in "0123456789abcdef" for c in name[len(prefix):])):
+            continue
+        profile = folder / "profile"
+        try:
+            if is_reparse_point(folder.lstat()) or is_reparse_point(profile.lstat()):
+                raise ValueError(f"Unerwarteter Sicherungspfad: {folder}")
+            (profile / "slot0.ps2").lstat()
+        except FileNotFoundError:
+            continue
+        return True
+    return False
+
+
 def is_reparse_point(attributes):
     return bool(getattr(attributes, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 

@@ -11,6 +11,8 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 RECIPE = HERE / "ee_hot.json"
+SCALAR = HERE / "ee_scalar.inc"
+ROUTES = HERE / "ee_routes.inc"
 TARGET = Path("build/CMakeFiles/ae3_generated.dir")
 DEFINES = "-DPS2X_ENABLE_IOP_RPC_TRACE=1 -DPS2X_STRICT_RETURN_DIAGNOSTICS=0"
 RELEASE = "/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MD /EHsc /utf-8 /bigobj /fp:strict"
@@ -87,7 +89,24 @@ def graph_flags(ee, generated, keys):
     return "/nologo /TP " + DEFINES + " " + includes + " " + RELEASE.replace("/Ob2", "/GL /Ob3 /arch:AVX2")
 
 
-def commands(ee, out, report, keys):
+def ram_sources(ee, report, keys):
+    import ee_ram
+    check(Path(ee_ram.__file__).resolve() == HERE / "ee_ram.py", "Unexpected RAM transformer")
+    generated = ee.parent / "ee-sources/final/generated"
+    check(Path(report["generated"]) == generated and generated.resolve(strict=True) == generated,
+          "The generated folder has moved")
+    executable = ee.parent / "ee-sources/disc-input/local/game/SCES_536.42"
+    check(executable.resolve(strict=True) == executable and sha(executable) == ee_ram.PAL,
+          "Unexpected PAL executable")
+    sources = {}
+    for name, pin in keys.items():
+        src = generated / name
+        check(sha(src) == pin, "The selected source changed: " + name)
+        sources[name] = src.read_bytes()
+    return ee_ram.apply(executable.read_bytes(), sources, SCALAR.read_bytes(), ROUTES.read_bytes())
+
+
+def commands(ee, out, report, keys, ram):
     generated = Path(report["generated"])
     check(generated == ee.parent / "ee-sources/final/generated" and generated.resolve(strict=True) == generated,
           "The generated folder has moved")
@@ -99,6 +118,8 @@ def commands(ee, out, report, keys):
         src = generated / name
         check(str(src) in sources and report["inputs_before"].get(str(src)) == pin and sha(src) == pin,
               "The selected source changed: " + name)
+        if name in ram:
+            src = out / name
         option = "Yc" if name == next(iter(keys)) else "Yu"
         result[name] = (prefix + f' "/{option}{header}" "/Fp{out / "common.pch"}" "/FI{header}"'
                         + f' /Fo"{out / (name + ".obj")}" /Fd"{out / "compile.pdb"}" /FS'
@@ -117,7 +138,8 @@ def inputs(ee, report, compiler, linker):
           and linker == compiler.with_name("link.exe"), "Use the same x64 MSVC toolset for all stages")
     # VsDevCmd and CMake can differ in the case of the same toolset directory.
     files = [ee / "report.json", ee / "build/build.ninja", ee / TARGET / "cmake_pch.hxx",
-             Path(__file__), RECIPE]
+             Path(__file__), RECIPE, HERE / "ee_ram.py", SCALAR, ROUTES,
+             ee.parent / "ee-sources/disc-input/local/game/SCES_536.42"]
     for k, pin in {**report["inputs_before"], **report["control_inputs"]}.items():
         if Path(k).suffix.lower() in (".h", ".hpp", ".hh", ".hxx", ".inc", ".inl"):
             check(sha(Path(k)) == pin, "Changed header: " + Path(k).name)
@@ -150,7 +172,7 @@ def substitutions(early, regular, out, objects):
     return replacements[:len(early)], replacements[len(early):]
 
 
-def checked_objects(ee, out, report, requests):
+def checked_objects(ee, out, report, requests, ram):
     objects = {}
     paths = report["compiler_sdk_paths"]
     system = [Path(paths["vc_tools_install_dir"]) / "include",
@@ -160,7 +182,11 @@ def checked_objects(ee, out, report, requests):
     local.add(ee / TARGET / "cmake_pch.hxx")
     creator = next(iter(requests))
     for name in requests:
-        source = Path(report["generated"]) / name
+        if name in ram:
+            source = out / name
+            check(sha(source) == hashlib.sha256(ram[name]).hexdigest(), "Changed optimized source: " + name)
+        else:
+            source = Path(report["generated"]) / name
         objects[name] = unit(out, name, requests[name], source, creator)
         deps = {Path(p) for p in read(out / (name + ".json"))["Data"]["Includes"]}
         check(deps and all(p in local or any(p.is_relative_to(folder) for folder in system) for p in deps),
@@ -170,9 +196,12 @@ def checked_objects(ee, out, report, requests):
     return objects
 
 
-def compile_units(compiler, env, out, requests, jobs):
+def compile_units(compiler, env, out, requests, jobs, ram):
     check(1 <= jobs <= 4, "Expected between one and four MSVC workers")
     out.mkdir(parents=False, exist_ok=False)
+    for name, content in ram.items():
+        with (out / name).open("xb") as f:
+            f.write(content)
 
     def invoke(name):
         response = out / (name + ".rsp")
@@ -209,10 +238,11 @@ def build(ee, report, out, env, jobs):
     check(out.resolve() == out and not out.is_relative_to(ee), "A separate output directory is required")
     before = inputs(ee, report, compiler, linker)
     keys = selection(report)
-    requests = commands(ee, out, report, keys)
-    pch = compile_units(compiler, env, out, requests, min(4, jobs))
-    objects = checked_objects(ee, out, report, requests)
-    check(before == inputs(ee, report, compiler, linker) and requests == commands(ee, out, report, keys),
+    ram = ram_sources(ee, report, keys)
+    requests = commands(ee, out, report, keys, ram)
+    pch = compile_units(compiler, env, out, requests, min(4, jobs), ram)
+    objects = checked_objects(ee, out, report, requests, ram)
+    check(before == inputs(ee, report, compiler, linker) and requests == commands(ee, out, report, keys, ram),
           "Inputs changed during optimization")
     receipt = dict(complete=True, creator=next(iter(keys)), inputs=before, objects=objects, pch=pch,
                    neutral_compiled=report["compiled"], output=str(out))
@@ -229,8 +259,9 @@ def verified(ee, out, report, linker):
           and receipt["neutral_compiled"] is report["compiled"]
           and receipt["creator"] == next(iter(keys)) and receipt["pch"] == sha(out / "common.pch")
           and receipt["inputs"] == inputs(ee, report, compiler, linker), "Incompatible optimized build")
-    requests = commands(ee, out, report, keys)
-    check(receipt["objects"] == checked_objects(ee, out, report, requests), "Optimized outputs changed")
+    ram = ram_sources(ee, report, keys)
+    requests = commands(ee, out, report, keys, ram)
+    check(receipt["objects"] == checked_objects(ee, out, report, requests, ram), "Optimized outputs changed")
     return receipt["objects"]
 
 

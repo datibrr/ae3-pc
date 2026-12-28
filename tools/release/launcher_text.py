@@ -114,6 +114,12 @@ STRINGS = {
     ),
     "free": ("{gb} GB free on the destination drive", "{gb} GB frei auf dem Ziellaufwerk"),
     "resume": ("Resume build", "Bau fortsetzen"),
+    "retry_setup": ("Try again", "Erneut versuchen"),
+    "setup_locked": (
+        "Windows blocked access to setup files. Close other apps using this folder, then try again.",
+        "Windows hat den Zugriff auf die Einrichtungsdateien gesperrt. Schließe andere Programme, "
+        "die diesen Ordner verwenden, und versuche es erneut.",
+    ),
     "another": ("Choose another ISO", "Andere ISO auswählen"),
     "select": ("Choose ISO…", "ISO auswählen…"),
     "no_guide": ("Guide unavailable", "Anleitung nicht verfügbar"),
@@ -237,6 +243,14 @@ STRINGS = {
     ),
     "code": ("Error code {code}.", "Fehlercode: {code}."),
     "no_game": ("Game package not found.", "Das Spielpaket wurde nicht gefunden."),
+    "saved_card_found": (
+        "A previous update left a save in local/game.before-…. Close both launchers. Copy the slot0.ps2 "
+        "you want from its profile folder into local/game/profile, creating the folders if needed. "
+        "Keep the original. For a fresh start, install in a separate empty folder.",
+        "Ein früheres Update hat einen Spielstand in local/game.before-… hinterlassen. Schließe beide Launcher. "
+        "Kopiere die gewünschte slot0.ps2 aus dem zugehörigen Unterordner profile nach local/game/profile. "
+        "Lege die Ordner bei Bedarf an und behalte das Original. Für einen Neustart nutze einen separaten leeren Ordner.",
+    ),
     "setup_failed": (
         "Setup failed. {reason}\nSee local/launcher-build.log for details.",
         "Die Einrichtung ist fehlgeschlagen. {reason}\nEinzelheiten stehen in local/launcher-build.log.",

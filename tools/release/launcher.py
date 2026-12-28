@@ -47,7 +47,9 @@ import launcher_windows
 from file_access import retry_locked, write_atomic
 from launcher_updates import PROJECT
 from launcher_text import GERMAN_GUIDE, Text
-from package_identity import compatible_installation, outdated_installation, read_build_id, read_package_identity, require_build_id
+from package_identity import (
+    compatible_installation, has_backup_card, outdated_installation, read_build_id, read_package_identity, require_build_id,
+)
 from toolchain import MAX_ROOT_LENGTH, windows_path_length
 
 STEP = re.compile(r"^\s*SCHRITT\s+(\d{1,9})\s*/\s*(\d{1,9})(?:\s+(.*))?$")
@@ -200,29 +202,33 @@ def build_speed_levels(auto_jobs: int, cpus: int) -> list[tuple[str, str, int]]:
             if index == 0 or level[2] != levels[index - 1][2]]
 
 
-def read_settings() -> tuple[int, str, int | None]:
-    from build_from_iso import MAX_JOBS, STATE_FILE
+def read_settings() -> tuple[int, str | None, int | None]:
+    """None means setup is inaccessible. Only an empty string means no resume offer."""
+    from build_from_iso import MAX_JOBS, STATE_FILE, retry_access
 
     try:
-        data = json.loads(SETTINGS.read_text(encoding="utf-8"))
+        data = json.loads(retry_access(SETTINGS.read_bytes, attempts=2).decode("utf-8"))
+    except PermissionError:
+        return DEFAULT_RESOLUTION_SCALE, None, None
     except (OSError, ValueError):
         return DEFAULT_RESOLUTION_SCALE, "", None
     if not isinstance(data, dict):
         return DEFAULT_RESOLUTION_SCALE, "", None
     scale, iso = data.get("resolution_scale"), data.get("resume_iso")
     jobs = data.get("build_jobs")
+    scale = scale if type(scale) is int and scale in (1, 2, 3) else DEFAULT_RESOLUTION_SCALE
+    jobs = jobs if type(jobs) is int and 1 <= jobs <= MAX_JOBS else None
     if isinstance(iso, str) and iso:
         try:
-            expected = read_build_id(ROOT)
+            expected = retry_access(read_build_id, ROOT, attempts=2)
             if expected is not None:
-                require_build_id(json.loads((TEMPLATE.parent / STATE_FILE).read_bytes()), expected)
+                raw = retry_access((TEMPLATE.parent / STATE_FILE).read_bytes, attempts=2)
+                require_build_id(json.loads(raw), expected)
+        except PermissionError:
+            return scale, None, jobs
         except (OSError, ValueError):
             iso = ""
-    return (
-        scale if type(scale) is int and scale in (1, 2, 3) else DEFAULT_RESOLUTION_SCALE,
-        iso if isinstance(iso, str) and Path(iso).is_absolute() else "",
-        jobs if type(jobs) is int and 1 <= jobs <= MAX_JOBS else None,
-    )
+    return scale, iso if isinstance(iso, str) and Path(iso).is_absolute() else "", jobs
 
 
 def write_settings(scale: int, resume_iso: str, build_jobs: int | None) -> None:
@@ -785,6 +791,11 @@ class Launcher:
         ready = self.in_game or (MARKER.is_file() and not updating)
         wrap = round(607 * self.unit)
         problem = self.path_problem
+        if not ready and not problem and self.resume_iso is None:
+            ttk.Label(self.body, text=self.t("setup_locked"), wraplength=wrap).pack(anchor="w", pady=14)
+            ttk.Button(self.body, text=self.t("retry_setup"), command=self.retry_setup,
+                       style="Primary.TButton").pack(anchor="w")
+            return
         if not self.in_game and not updating and package_problem():
             problem = self.t("package_mismatch")
         if problem:
@@ -883,6 +894,10 @@ class Launcher:
     def controls(self) -> None:
         launcher_input.BindingEditor(self.window, BINDINGS, self.t)
 
+    def retry_setup(self) -> None:
+        self.scale, self.resume_iso, self.jobs = read_settings()
+        self.home()
+
     def resume_build(self) -> None:
         if self.jobs is None:
             self.jobs = self.ask_build_speed()
@@ -891,6 +906,11 @@ class Launcher:
         self.begin(self.resume_iso, True)
 
     def change_scale(self, scale: int) -> None:
+        if self.resume_iso is None:
+            self.retry_setup()
+            if self.resume_iso is None:
+                messagebox.showerror(self.t("scale_error"), self.t("setup_locked"), parent=self.window)
+                return
         try:
             write_settings(scale, self.resume_iso, self.jobs)
         except OSError as exc:
@@ -910,6 +930,10 @@ class Launcher:
             self.setup_iso(iso)
 
     def setup_iso(self, iso: str) -> None:
+        if self.resume_iso is None:
+            self.retry_setup()
+            if self.resume_iso is None:
+                return
         resume = False
         if self.resume_iso and os.path.normcase(os.path.normpath(iso)) == (
             os.path.normcase(os.path.normpath(self.resume_iso))
@@ -1013,6 +1037,11 @@ class Launcher:
 
     def check_tools(self, iso: str) -> tuple[bool, list[str]]:
         from build_from_iso import BuildError, check_iso
+        # A retry of the same version can recover its own backup. A different
+        # version must not silently start a new card after an interrupted swap.
+        if (not os.path.lexists(GAME) and not os.path.lexists(GAME.with_name(GAME.name + ".profile-before-setup"))
+                and not pending_update() and has_backup_card(GAME)):
+            raise BuildError(self.t("saved_card_found"))
         if avx2_available() is False:
             message = self.t("avx2_required")
             try:
@@ -1127,6 +1156,13 @@ class Launcher:
     def build(self) -> None:
         from build_from_iso import default_jobs
 
+        # A check may outlive a file lock or another launcher's setup decision.
+        # Never overwrite a newly available resume choice with an implicit --fresh.
+        scale, saved, jobs = read_settings()
+        if saved is None or saved != self.resume_iso:
+            self.scale, self.resume_iso, self.jobs = scale, saved, jobs
+            self.home()
+            return
         self.jobs = min(self.jobs, default_jobs()) if self.jobs is not None else default_jobs()
         try:
             write_settings(self.scale, self.iso, self.jobs)
@@ -1237,6 +1273,8 @@ class Launcher:
             return
         if match := re.search(r"\[WinError (5|32|33|112|206)\]", line):
             self.access_error = match[1]
+        elif "[Errno 13]" in line:
+            self.access_error = "13"
         if self.mode == "prepare":
             return
         k, n, percent = parse_progress(line)

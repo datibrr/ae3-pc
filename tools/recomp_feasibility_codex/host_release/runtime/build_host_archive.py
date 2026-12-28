@@ -269,7 +269,143 @@ def execute(tool, args, folder, log, env):
         raise ValueError(f"{tool.name} failed with status {result.returncode}. See {log}")
 
 
-def build(roots, out, manifest, prepared, tools, jobs):
+# The previous release has a local host receipt, but no portable object cache.
+# Only this audited transition is eligible. Keep the two layouts separate.
+PRIOR_BUILD = "590e4893e938ce2756e207dd8bb6b6f0499cfa2e8179acb57779c7039603d0e1"
+HOST_UPDATES = {
+    # Host manifest -> (complete source and dependency tree, rebuilt ordinals).
+    "7c3bc1a2cd960c07328d244263b01936c7de6d6560a39582bfe9ea0f76fa6225":
+        ("5f6141f6480943394fe0da1a510cbf6162b11c3c2b62f6c867fd0e46f927dbcb", {14}),
+    "56415f9b9b069f9ee1f10c130275d19c444c374fec36418fcb4bb81860db7f57":
+        ("4251ac5d068af09f6441c3f08873026b9f6056d981ad13e713476f9623422e98", {8, 12, 13, 14, 47}),
+}
+
+
+def prior_bytes(path, limit):
+    # All callers construct fixed relative names. Never follow a parked redirect.
+    import stat
+    info = path.lstat()
+    if (path.resolve(strict=True) != path or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT or not 0 < info.st_size <= limit):
+        raise ValueError("Invalid local host cache entry")
+    with path.open("rb") as stream:
+        data = stream.read(info.st_size + 1)
+    if len(data) != info.st_size:
+        raise ValueError("Incomplete local host cache entry")
+    return data
+
+
+def matching_inputs(roots, work, parked, profile, compiler, env, sdk, digest):
+    import ee_reuse
+    from ee_reuse import build, require, tree
+
+    paths = profile["compiler_sdk_paths"]
+    vc, kit = sdk
+    require(compiler == Path(paths["compiler"]) and vc == Path(paths["vc_tools_install_dir"])
+            and kit == Path(paths["windows_sdk_dir"]) and profile["vcvars_ver"] == build.TOOLSET
+            and profile["winsdk"] == build.WINDOWS_SDK and profile["include"] == env["INCLUDE"])
+    folders = [compiler.parent, vc / "include", vc.parents[2] / "Auxiliary/VS/include",
+               kit / "Include" / build.WINDOWS_SDK]
+    ee_reuse.check_include(env["INCLUDE"], folders[1:])
+    require({str(p) for p in folders} == profile["tools"].keys())
+    for p in folders:
+        require(tree(p) == profile["tools"][str(p)])
+
+    # A new file earlier on the search path can shadow an old include.
+    inputs = {}
+    for folder in (roots["BASE"], roots["DEPS"], roots["FFMPEG"] / "include"):
+        prefix = folder.relative_to(build.PROJECT).as_posix()
+        inputs.update({f"{prefix}/{name}": pin for name, pin in tree(folder).items()})
+    raw = json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()
+    require(hashlib.sha256(raw).hexdigest() == digest)
+    for name in ("PROJECTION", "LOOKUPS", "VU0"):
+        path = roots[name]
+        old = tree(parked / path.relative_to(work))
+        new = tree(path)
+        # The reports contain timings, are never included and must exist on both sides.
+        if name != "PROJECTION":
+            old.pop("report.json")
+            new.pop("report.json")
+        require(old == new)
+    generated = roots["EE"]
+    before = {Path(p).name: pin for p, pin in profile["inputs_before"].items() if Path(p).parent == generated}
+    require(len(before) == 25513 and tree(generated) == before)
+
+
+def previous_members(roots, out, manifest, units, tools, engines, toolset):
+    import ee_reuse
+    from ee_reuse import build, require
+
+    work = out.parent
+    require(out == build.WORK / "host" and roots["BASE"] == build.DEFAULT_HOST_SOURCE)
+    state = build.read_json(work / "state.json")
+    parked = ee_reuse.predecessor(work, state["ee_previous"])
+    old = json.loads(prior_bytes(parked / "state.json", 65536))
+    steps = ["ee-quellen", "ee-makros", "vu0", "kernel-lookups", "hostarchiv", "runner-objekte",
+             "ui-archive", "ee-kompilierung", "ee-hot", "link", "lizenzen", "laufzeitvorlage", "pruefung"]
+    require(state["completed"] == steps[:4] and old["completed"] == steps)
+    require(old["package_build_id"] == PRIOR_BUILD and state["package_build_id"])
+    require(old["prebuilt_manifest_sha256"] == "05d2a413de03cee0615b5f3fc3840076acab43d62f90acf23d4bd4b5e54dfc1b")
+    for field in ("iso", "iso_bytes", "prebuilt", "host_source", "ps2recomp", "prebuilt_manifest_sha256"):
+        require(old[field] == state[field])
+    for entry in (old, state):
+        require(isinstance(entry, dict) and entry["schema"] == 1 and entry["hot_ee"] is True
+                and not entry.get("grouped_ee") and not entry.get("pal_hud_anchors"))
+
+    digest, rebuild = HOST_UPDATES[sha(HERE / "manifest.json")]
+    cache = parked / "host"
+    receipt = json.loads(prior_bytes(cache / "receipt.json", 1024 * 1024))
+    archive = receipt["archive"]
+    require(receipt["complete"] is True and receipt["archive_order_checked"] is True
+            and receipt["optimized_host"] == manifest["optimized_host"] and receipt["toolset"] == toolset
+            and receipt["ffmpeg"] == "8.1" and receipt["microvu_primary"] == engines["primary"]
+            and receipt["microvu_secondary"] == engines["secondary"])
+    filename = "ae3_research_runtime.lib"
+    source = cache / filename
+    require(archive["path"] == str(out / filename) and source.resolve(strict=True) == source
+            and source.is_file() and source.stat().st_size == archive["bytes"]
+            and 0 < archive["bytes"] <= 256 << 20 and sha(source) == archive["sha256"])
+    require([o["member"] for o in receipt["objects"]] == [u["prior_member"] for u in units])
+    raw = prior_bytes(parked / "ee-build" / ee_reuse.RECEIPT, 64 << 20)
+    require(hashlib.sha256(raw).hexdigest() == old["ee_pin"])
+    schema, profile, _ = json.loads(raw)
+    require(schema == 1)
+    compiler, _, env, sdk = tools
+    matching_inputs(roots, work, parked, profile, compiler, env, sdk, digest)
+    return {u["target"]: (cache / "obj" / f"{i:02}", receipt["objects"][i]["sha256"])
+            for i, u in enumerate(units) if i not in rebuild}
+
+
+def restore_member(unit, entry, sdk):
+    if not entry:
+        return False
+    import ee_reuse
+    folder, digest = entry
+    try:
+        if prior_bytes(folder / "compile.rsp", 1 << 20) != unit["response"].read_bytes():
+            return False
+        raw = prior_bytes(folder / "includes.json", 4 << 20)
+        deps = json.loads(raw)["Data"]
+        files = {Path(p) for p in deps["Includes"]}
+        local = {p for p in files if not any(p.is_relative_to(root) for root in sdk)}
+        if (Path(deps["Source"]) != unit["source"] or local != unit["headers"]
+                or deps["ImportedModules"] or deps["ImportedHeaderUnits"] or deps["ProvidedModule"]
+                or any(".." in p.parts for p in files)):
+            return False
+        data = prior_bytes(folder / unit["prior_member"], 64 << 20)
+        if hashlib.sha256(data).hexdigest() != digest:
+            return False
+    except ee_reuse.INVALID:
+        return False
+    # Destination errors must stop this attempt, never overwrite a partial target.
+    for path, content in ((unit["target"], data), (unit["includes"], raw),
+                          (unit["target"].parent / "compile.log", b"Reused verified local host object.\n")):
+        with path.open("xb") as stream:
+            stream.write(content)
+    return True
+
+
+def build(roots, out, manifest, prepared, tools, jobs, reuse_previous=False):
     files, units, projections, engines = prepared
     compiler, librarian, env, sdk = tools
     toolset = None
@@ -278,9 +414,18 @@ def build(roots, out, manifest, prepared, tools, jobs):
         import ee_hot
         toolset = ee_hot.toolset(compiler)
 
+    previous = {}
+    if toolset and reuse_previous:
+        import ee_reuse
+        try:
+            previous = previous_members(roots, out, manifest, units, tools, engines, toolset)
+        except ee_reuse.INVALID:
+            print("No matching local host cache. Compiling all units.")
+
     def compile_member(unit):
         folder = unit["target"].parent
-        execute(compiler, [f'@{unit["response"]}'], folder, folder / "compile.log", env)
+        if not restore_member(unit, previous.get(unit["target"]), sdk):
+            execute(compiler, [f'@{unit["response"]}'], folder, folder / "compile.log", env)
         includes = json.loads(unit["includes"].read_bytes())["Data"]
         captured = {Path(path).resolve() for path in includes["Includes"]}
         captured = {path for path in captured if not any(path.is_relative_to(root) for root in sdk)}
@@ -331,6 +476,7 @@ if __name__ == "__main__":
     parser.add_argument("--prepare-only", action="store_true", help="Check the source inputs without running MSVC")
     parser.add_argument("--jobs", type=int, choices=(1, 2), default=2)
     parser.add_argument("--optimize-host", action="store_true")
+    parser.add_argument("--reuse-previous", action="store_true")
     args = parser.parse_args()
     try:
         roots = {name: path.resolve(strict=True) for name, path in
@@ -354,7 +500,7 @@ if __name__ == "__main__":
                    (("primary", args.microvu_primary), ("secondary", args.microvu_secondary)) if path is not None}
         prepared = prepare(roots, out, manifest, engines)
         if tools:
-            build(roots, out, manifest, prepared, tools, args.jobs)
+            build(roots, out, manifest, prepared, tools, args.jobs, args.reuse_previous)
         else:
             print(f"Checked the source inputs for the 59-member archive: {out}")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
